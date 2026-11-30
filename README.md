@@ -9,7 +9,7 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 ## Features
 
 - **Scrolling City Rooftops:** Leap across city chasms between brownstone brick, neon glass, and steel industrial rooftops with multi-layer parallax skylines, rooftop water towers, AC units (jump-through platforms), antennas, glowing neon signs, and extraction beacons.
-- **3 Handcrafted Rooftop Sectors:**
+- **10 Handcrafted Rooftop Sectors** (S1 Dusk Skyline → S10 Cryo Citadel — the three core sectors S1–S3 plus seven further handcrafted sectors):
   1. **S1: Dusk Skyline** — Twilight city blocks introducing Patrol Scout Bots and Hover Drones.
   2. **S2: Neon Downtown** — Taller mid-town glass towers with Auto-Turrets and Spring Hoppers.
   3. **S3: Apex Spire** — High-altitude rooftops culminating in the **Sky Sentinel** hovering boss arena.
@@ -46,27 +46,29 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 ## Project Layout
 
 ```text
-game/
+Skyline-Strike/
   manifest.ini        # Thumby Color launcher manifest ("Skyline Strike")
   icon.bmp            # 32x32 16-bit RGB565 launcher icon
   main.py             # Entrypoint (imports engine_main first, launches SkylineGame)
   game.py             # Core SkylineGame loop, FSM, parallax skyline, HUD & overlays
   entities.py         # Pooled FxPool, BulletPool, Player physics & scripted EnemyManager
   weapons.py          # Definitions for all 5 equippable guns
-  levels.py           # 3 handcrafted city rooftop sectors
+  levels.py           # 10 handcrafted city rooftop sectors (+ endless generator)
+  link.py             # 2P Link-cable networking (Tiny Game Engine engine_link)
   assets/             # 37 generated BMP sprites/skies + WAV retro SFX (162.7 KB total)
 tools/
   generate_assets.py  # Deterministic zero-dependency pixel-art BMP & WAV generator
 tests/
   headless_emulator.mjs   # Node.js headless runner for the official Thumby Color WASM simulator
   run_emulator_tests.mjs  # 8-part automated end-to-end emulator test suite + screenshot capture
+  run_stress_tests.mjs    # 18-part extended stress / edge-case test suite
 ```
 
 ---
 
 ## Running on Thumby Color Hardware or Web IDE
 
-1. Copy the contents of `game/` into `/Games/SkylineStrike/` on your Thumby Color (via USB mass storage or the official Thumby Color Code Editor at `https://color.thumby.us/code/`).
+1. Copy the contents of `Skyline-Strike/` into `/Games/SkylineStrike/` on your Thumby Color (via USB mass storage or the official Thumby Color Code Editor at `https://color.thumby.us/code/`).
 2. Select **Skyline Strike** from the Thumby Color launcher (`manifest.ini` points to `main.py` and `icon.bmp`).
 
 ---
@@ -83,13 +85,18 @@ python3 tools/generate_assets.py
 
 ## Running the Headless Official Thumby Color Emulator Tests
 
-The automated test suite executes the game inside a headless Node.js wrapper around the **official Thumby Color WebAssembly MicroPython simulator** (`micropython.mjs` + `micropython.wasm`) from [`TinyCircuits/TinyCircuits-MicroPython-Editor`](https://github.com/TinyCircuits/TinyCircuits-MicroPython-Editor).
+The automated test suites execute the game inside a headless Node.js wrapper around the **official Thumby Color WebAssembly MicroPython simulator** (`micropython.mjs` + `micropython.wasm`) from [`TinyCircuits/TinyCircuits-MicroPython-Editor`](https://github.com/TinyCircuits/TinyCircuits-MicroPython-Editor). They verify gameplay, combat, progression, and the link-cable path **in the simulator** — they are not a substitute for on-device hardware validation (frame rate, memory headroom, and real link-cable behavior must still be checked on a Thumby Color).
+
+**Prerequisites:** Node.js (>= 18), and either the `gh` CLI authenticated (`gh auth login`) or network access to `github.com` (the pinned simulator files are fetched on first run and cached in `.cache/emulator/`).
 
 ```bash
-node tests/run_emulator_tests.mjs
+node tests/run_emulator_tests.mjs    # 8-part end-to-end gameplay/boss/soak suite + PNG screenshots
+node tests/run_stress_tests.mjs       # 18-part stress / edge-case suite (pool saturation, link resync, etc.)
 ```
 
-On first run, `tests/headless_emulator.mjs` automatically downloads and caches `micropython.mjs` and `micropython.wasm` into `.cache/emulator/`. The suite verifies:
+On first run, `tests/headless_emulator.mjs` automatically downloads and caches `micropython.mjs` and `micropython.wasm` into `.cache/emulator/`.
+
+The `run_emulator_tests.mjs` suite verifies:
 
 1. `manifest.ini`, 32×32 RGB565 `icon.bmp`, and real `execfile("main.py")` boot using official `engine_*` modules.
 2. Title screen rendering and transitioning into Sector 1 gameplay via the `A` button.
@@ -100,4 +107,6 @@ On first run, `tests/headless_emulator.mjs` automatically downloads and caches `
 7. Sector 2 Neon Downtown and Sector 3 Sky Sentinel Boss combat (`180 -> 90 -> 0 HP`) through Extraction to Victory.
 8. 300-frame active gameplay soak + `gc.collect()` memory stability check with zero stderr errors.
 
-4× upscaled PNG screenshots of every test phase are saved to `.cache/screenshots/`.
+`run_stress_tests.mjs` adds edge cases: game-over/restart, chasm recovery, pickups, railgun piercing / shotgun pellets, pool saturation, persistent high score, endless mode, the 2P link loopback, and regressions for endless boss name/HP, pause-restart high score, weapon-switch cooldown isolation, shake reset, muzzle reset, and link resync/disconnect.
+
+4× upscaled PNG screenshots of every `run_emulator_tests.mjs` phase are saved to `.cache/screenshots/`.

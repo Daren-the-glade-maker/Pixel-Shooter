@@ -344,7 +344,158 @@ g.link.start()
     console.log("  PASS: 2P Link Cable loopback sync & remote sprite verified!");
   }
 
-  console.log("\nALL 12 EXTENDED STRESS TESTS PASSED!");
+  // Run a multi-line Python block (which must end with the __STATE__ print) and
+  // return the parsed JSON. Unlike evalJson, this accepts full statement blocks.
+  async function runState(emu, code) {
+    const before = emu.stdoutLines.length;
+    await emu.runPython(code);
+    for (let i = emu.stdoutLines.length - 1; i >= before; i--) {
+      if (emu.stdoutLines[i].startsWith("__STATE__")) {
+        return JSON.parse(emu.stdoutLines[i].slice("__STATE__".length));
+      }
+    }
+    throw new Error("No __STATE__ output captured");
+  }
+
+  // 13. Endless boss generation returns varied HP/name and the loader applies it
+  {
+    console.log("[13/18] Testing Endless boss name/HP generation & application...");
+    const emu = await bootGame();
+    const r = await runState(emu, `
+import levels
+g.is_endless = True
+sec = levels.generate_endless_chunk(2, g.endless_seed + 2*7919)
+g._load_sector(2, reset_hp=True)
+print("__STATE__" + json.dumps({
+  "hp": g.enemies.boss_slot.hp,
+  "max": g.enemies.boss_slot.max_hp,
+  "label": g.boss_label.text,
+  "exp_hp": sec["boss_hp"],
+  "exp_name": sec["boss_name"],
+  "has_boss": sec["has_boss"]
+}))
+`);
+    assert.equal(r.has_boss, true, "chunk 2 must generate a boss");
+    assert.equal(r.hp, r.exp_hp, `Endless boss HP should be ${r.exp_hp}, got ${r.hp}`);
+    assert.equal(r.label, r.exp_name, `Endless boss label should be ${r.exp_name}, got ${r.label}`);
+    console.log(`  PASS: Endless boss "${r.exp_name}" applied at HP ${r.hp}!`);
+  }
+
+  // 14. Restarting (incl. pause-restart) preserves a new high score
+  {
+    console.log("[14/18] Testing pause-restart preserves new high score...");
+    const emu = await bootGame();
+    const best = await runState(emu, `
+g.best_score = 100
+g.score = 200
+g._start_new_game()
+print("__STATE__" + json.dumps({"best": g.best_score}))
+`);
+    assert.equal(best.best, 200, `Expected best_score persisted as 200, got ${best.best}`);
+    console.log("  PASS: New record (200) preserved across restart!");
+  }
+
+  // 15. Weapon switching never shortens another weapon's cooldown
+  {
+    console.log("[15/18] Testing weapon-switch cooldown isolation...");
+    const emu = await bootGame();
+    const cd = await runState(emu, `
+g.player.cooldowns = [0.0, 0.0, 0.0, 0.0, 0.0]
+g.player.weapon_idx = 4
+g.player.cooldowns[4] = 0.62
+g.player.equip(0)
+rail_after_swap_away = g.player.cooldowns[4]
+g.player.equip(4)
+rail_after_swap_back = g.player.cooldowns[4]
+print("__STATE__" + json.dumps({"a": rail_after_swap_away, "b": rail_after_swap_back}))
+`);
+    assert.equal(cd.a, 0.62, "railgun cooldown must survive swapping away");
+    assert.equal(cd.b, 0.62, "railgun cooldown must survive swapping back");
+    console.log("  PASS: Railgun 0.62s cooldown preserved across weapon swaps!");
+  }
+
+  // 16. Camera-shake magnitude resets when the timer expires
+  {
+    console.log("[16/18] Testing camera-shake magnitude reset...");
+    const emu = await bootGame();
+    const sh = await runState(emu, `
+g._start_new_game()
+g.shake_mag = 5.0
+g.shake_timer = 0.001
+g.step(0.2)
+print("__STATE__" + json.dumps({"mag": g.shake_mag, "timer": g.shake_timer}))
+`);
+    assert.equal(sh.timer, 0.0, "shake timer should expire");
+    assert.equal(sh.mag, 0.0, "shake magnitude must reset to 0");
+    console.log("  PASS: Shake magnitude reset after timer expiry!");
+  }
+
+  // 17. Muzzle flash hidden on reset (sector change / restart)
+  {
+    console.log("[17/18] Testing muzzle flash cleared on reset...");
+    const emu = await bootGame();
+    const mz = await runState(emu, `
+g.player.try_fire(g.bullets, g.fx, g.play_sfx)
+before = g.player.muzzle_node.opacity
+g.player.reset(g.player.x, g.player.y)
+after = g.player.muzzle_node.opacity
+print("__STATE__" + json.dumps({"before": before, "after": after}))
+`);
+    assert.equal(mz.before, 1.0, "muzzle should be visible after firing");
+    assert.equal(mz.after, 0.0, "muzzle must be hidden after reset");
+    console.log("  PASS: Muzzle flash hidden on reset!");
+  }
+
+  // 18. Link resync on garbage/fragmentation + disconnect clears remote
+  {
+    console.log("[18/18] Testing Link resync & disconnect handling...");
+    const emu = await bootGame();
+    const res = await runState(emu, `
+import struct
+class FragMock:
+    def __init__(self):
+        self.tx = bytearray(); self.rx = bytearray(); self._conn = True
+    def connected(self): return self._conn
+    def is_host(self): return True
+    def send(self, d): self.tx.extend(d)
+    def available(self): return len(self.rx)
+    def read(self, n):
+        out = bytes(self.rx[:n]); self.rx = self.rx[n:]; return out
+PKT = "<2shhbBBBBH"
+g.is_2p = True
+g.link.mock = FragMock()
+g.link.enabled = True
+pkt = bytearray(struct.pack(PKT, b"SK", 100, 200, 1, 2, 3, 1, 1, 4242))
+# Leading garbage with no valid magic -> skipped, real packet found
+g.link.mock.rx = bytearray([9,9,9,9,9]) + pkt
+g.link.sync(0,0,1,0,5,False,0,0)
+seen_after_garbage = g.link.remote_seen
+# Fragmentation: a partial packet must not crash or clear an already-seen peer,
+# and the completed packet (partial + remainder) must parse to the right fields.
+g.link.mock.rx = pkt[:5]
+g.link.sync(0,0,1,0,5,False,0,0)
+seen_partial = g.link.remote_seen
+g.link.mock.rx = pkt[5:]
+g.link.sync(0,0,1,0,5,False,0,0)
+seen_complete = g.link.remote_seen
+parsed_sector = g.link.remote_sector
+parsed_score = g.link.remote_score
+# Disconnect
+g.link.mock._conn = False
+g.link.sync(0,0,1,0,5,False,0,0)
+seen_disconnected = g.link.remote_seen
+print("__STATE__" + json.dumps({"g": seen_after_garbage, "p": seen_partial, "c": seen_complete, "d": seen_disconnected, "sec": parsed_sector, "score": parsed_score}))
+`);
+    assert.equal(res.g, true, "should resync past leading garbage");
+    assert.equal(res.p, true, "partial packet must not clear an already-seen peer");
+    assert.equal(res.c, true, "completed packet must keep remote_seen");
+    assert.equal(res.sec, 1, "reassembled packet must parse sector correctly");
+    assert.equal(res.score, 4242, "reassembled packet must parse score correctly");
+    assert.equal(res.d, false, "disconnect must clear remote_seen");
+    console.log("  PASS: Link resync + disconnect handling verified!");
+  }
+
+  console.log("\nALL 18 EXTENDED STRESS TESTS PASSED!");
 }
 
 main().catch((err) => {

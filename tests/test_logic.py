@@ -1,0 +1,292 @@
+"""Pure-CPython logic tests for Skyline Strike.
+
+These run the actual game modules against engine stubs (no WASM simulator), so
+they verify the gameplay/bug fixes deterministically and fast. The Node.js
+`run_emulator_tests.mjs` / `run_stress_tests.mjs` suites cover the on-device
+emulator path; this file complements them with targeted unit checks.
+"""
+
+import os
+import sys
+import struct
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "Skyline-Strike"))
+
+import engine_stubs  # noqa: E402
+engine_stubs.install()
+engine_stubs.reset_save()
+
+from game import SkylineGame  # noqa: E402
+from entities import BulletPool, Player  # noqa: E402
+from levels import generate_endless_chunk, ENDLESS_BOSSES  # noqa: E402
+from link import LinkManager, PKT_FMT, PKT_SIZE, STALE_SYNCS  # noqa: E402
+from engine_stubs import Color  # noqa: E402
+
+
+def new_game():
+    engine_stubs.reset_save()
+    engine_stubs.reset_buttons()
+    g = SkylineGame(headless_fast=True)
+    return g
+
+
+# ---------------------------------------------------------------------------
+# #1 Endless boss name / HP is generated and actually applied
+# ---------------------------------------------------------------------------
+def test_endless_boss_name_and_hp():
+    g = new_game()
+    g.is_endless = True
+    seed = g.endless_seed + 2 * 7919
+    sec = generate_endless_chunk(2, seed)  # chunk 2 forces has_boss=True (2%3==2)
+    assert sec["has_boss"] is True
+    assert sec["boss_name"] in [b[0] for b in ENDLESS_BOSSES]
+    assert sec["boss_hp"] in [b[1] for b in ENDLESS_BOSSES]
+
+    g._load_sector(2, reset_hp=True)
+    assert g.enemies.boss_slot is not None
+    assert g.enemies.boss_slot.max_hp == sec["boss_hp"], (g.enemies.boss_slot.max_hp, sec["boss_hp"])
+    assert g.enemies.boss_slot.hp == sec["boss_hp"]
+    assert g.boss_label.text == sec["boss_name"], (g.boss_label.text, sec["boss_name"])
+
+    # Adventure boss still uses the canonical label (no endless name bleeds in)
+    g.is_endless = False
+    g._load_sector(2, reset_hp=True)
+    assert g.boss_label.text == "SKY SENTINEL"
+
+
+# ---------------------------------------------------------------------------
+# #3 Weapon switching must not shorten an active cooldown (exploit fix)
+# ---------------------------------------------------------------------------
+def test_weapon_switch_keeps_cooldown():
+    g = new_game()
+    p = g.player
+
+    # Fire the railgun so only the railgun's own timer is long.
+    p.weapon_idx = 4
+    p.cooldowns = [0.0, 0.0, 0.0, 0.0, 0.0]
+    p.cooldowns[4] = 0.62
+
+    # Swapping away and back must NOT shorten the railgun's cooldown, otherwise
+    # tapping LB/RB while holding fire would let it bypass its 0.62s wind-up.
+    p.equip(0)  # -> pistol
+    assert p.cooldowns[4] == 0.62, p.cooldowns
+    p.equip(4)  # -> back to railgun
+    assert p.cooldowns[4] == 0.62, p.cooldowns
+
+    # The pistol remains independently ready.
+    p.weapon_idx = 0
+    assert p.fire_timer == 0.0
+
+    # Rapid switching while "holding fire" cannot dip below the active weapon's timer.
+    p.cooldowns = [0.0, 0.0, 0.0, 0.0, 0.0]
+    p.cooldowns[4] = 0.48
+    p.equip(4)
+    assert p.cooldowns[4] == 0.48
+
+
+# ---------------------------------------------------------------------------
+# #4 Restarting (incl. from the pause screen) preserves a new high score
+# ---------------------------------------------------------------------------
+def test_pause_restart_saves_best():
+    g = new_game()
+    g.best_score = 100
+    g.score = 200  # run beat the record
+    g._start_new_game()
+    assert g.best_score == 200, g.best_score
+    assert engine_stubs._save_store.get("best_score") == 200
+
+
+# ---------------------------------------------------------------------------
+# #5 Camera-shake magnitude resets when the timer expires
+# ---------------------------------------------------------------------------
+def test_shake_magnitude_resets():
+    g = new_game()
+    g._start_new_game()
+    g.shake_mag = 5.0
+    g.shake_timer = 0.001
+    g.step(0.2)
+    assert g.shake_timer == 0.0
+    assert g.shake_mag == 0.0, g.shake_mag
+
+
+# ---------------------------------------------------------------------------
+# #6 Muzzle flash is hidden on reset (sector change / restart)
+# ---------------------------------------------------------------------------
+def test_muzzle_hidden_on_reset():
+    g = new_game()
+    g.player.try_fire(g.bullets, g.fx, g.play_sfx)
+    assert g.player.muzzle_node.opacity == 1.0
+    g.player.reset(g.player.x, g.player.y)
+    assert g.player.muzzle_node.opacity == 0.0
+
+
+# ---------------------------------------------------------------------------
+# #7 Chasm fall costs a shield even while combat-invulnerable
+# ---------------------------------------------------------------------------
+def test_chasm_penalty_ignores_invuln():
+    g = new_game()
+    g._load_sector(0, reset_hp=True)
+    p = g.player
+    p.hp = 3
+    p.invuln_timer = 5.0  # combat invulnerable
+    p.x = 50.0
+    p.y = 140.0
+    p.on_ground = False
+    p.update(0.016, g.buildings, g.ac_platforms, g.fx, g.play_sfx,
+             min_x=-26.0, max_x=g.level_max_x)
+    assert p.hp == 2, p.hp
+    assert p.y < 92.0, p.y
+
+
+# ---------------------------------------------------------------------------
+# #8 Bullet-pool saturation: never steal the opposite side's slot; drop instead
+# ---------------------------------------------------------------------------
+def test_pool_keeps_ownership():
+    pool = BulletPool(18)
+    for i in range(18):
+        pool.spawn(float(i), 0, 0, 0, 3, 3, Color(), 1, 5.0, from_player=False)
+    assert sum(1 for b in pool.items if b.active) == 18
+
+    ret = pool.spawn(0, 0, 0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    assert ret is None, "player shot must be dropped, not steal an enemy slot"
+    assert all((not b.active or b.from_player is False) for b in pool.items)
+    assert sum(1 for b in pool.items if b.active) == 18
+
+    # Same-ownership saturation still recycles the oldest player bullet.
+    pool2 = BulletPool(18)
+    for i in range(18):
+        pool2.spawn(float(i), 0, 0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    ret = pool2.spawn(0, 0, 0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    assert ret is not None
+    assert sum(1 for b in pool2.items if b.active) == 18
+
+
+# ---------------------------------------------------------------------------
+# #9 / #10 Link: resync on garbage, survive fragmentation, detect disconnect/stale
+# ---------------------------------------------------------------------------
+class _MockLink:
+    def __init__(self, connected=True):
+        self.tx = bytearray()
+        self.rx = bytearray()
+        self._conn = connected
+
+    def connected(self):
+        return self._conn
+
+    def is_host(self):
+        return True
+
+    def send(self, data):
+        self.tx.extend(data)  # separate direction; not fed back into rx
+
+    def available(self):
+        return len(self.rx)
+
+    def read(self, n):
+        out = bytes(self.rx[:n])
+        self.rx = self.rx[n:]
+        return out
+
+
+def _pkt(x=10, y=20, facing=1, weapon=2, hp=3, firing=1, sector=1, score=4242):
+    return bytearray(struct.pack(PKT_FMT, b"SK", x * 10, y * 10, facing,
+                                weapon, hp, firing, sector, score))
+
+
+def test_link_clean_packet():
+    lm = LinkManager()
+    lm.mock = _MockLink()
+    lm.enabled = True
+    lm.mock.rx = _pkt()
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is True
+    assert lm.remote_hp == 3 and lm.remote_score == 4242 and lm.remote_sector == 1
+
+
+def test_link_resync_garbage():
+    lm = LinkManager()
+    lm.mock = _MockLink()
+    lm.enabled = True
+    garbage = bytearray(b"\x00\x01\x02SK")  # SK appears mid-buffer
+    lm.mock.rx = garbage + _pkt()
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is True
+    assert lm.remote_sector == 1
+
+
+def test_link_fragmentation():
+    lm = LinkManager()
+    lm.mock = _MockLink()
+    lm.enabled = True
+    full = _pkt()
+    lm.mock.rx = bytearray(full[:5])  # partial
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is False  # incomplete -> no false positive
+    lm.mock.rx = bytearray(full[5:])  # remainder arrives
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is True
+
+
+def test_link_disconnect():
+    lm = LinkManager()
+    lm.mock = _MockLink(connected=True)
+    lm.enabled = True
+    lm.mock.rx = _pkt()
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is True
+    lm.mock._conn = False  # cable unplugged
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is False
+
+
+def test_link_stale():
+    lm = LinkManager()
+    lm.mock = _MockLink(connected=True)
+    lm.enabled = True
+    lm.mock.rx = _pkt()
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is True
+    lm.mock.rx = bytearray()  # peer stops transmitting
+    for _ in range(STALE_SYNCS + 2):
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.remote_seen is False
+
+
+# ---------------------------------------------------------------------------
+# #17 (partial): received peer HP/score is surfaced in the 2P HUD
+# ---------------------------------------------------------------------------
+def test_remote_hud_surfacing():
+    g = new_game()
+    g.is_2p = True
+    g.link = LinkManager()
+    g.link.mock = _MockLink(connected=True)
+    g.link.enabled = True
+    g.link.mock.rx = _pkt(x=5, y=10, facing=1, weapon=1, hp=4, firing=0, sector=0, score=777)
+    g.link.sync(0, 0, 1, 0, 5, False, 0, 0)
+    g._update_remote_hud()
+    assert g.remote_hud.opacity == 1.0
+    assert "P2" in g.remote_hud.text and "777" in g.remote_hud.text
+    g.link.remote_seen = False
+    g._update_remote_hud()
+    assert g.remote_hud.opacity == 0.0
+
+
+def main():
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    passed = 0
+    for t in tests:
+        try:
+            t()
+            print("PASS", t.__name__)
+            passed += 1
+        except AssertionError as e:
+            print("FAIL", t.__name__, "->", e)
+        except Exception as e:  # noqa: BLE001
+            print("ERROR", t.__name__, "->", repr(e))
+    print("\n{}/{} logic tests passed".format(passed, len(tests)))
+    if passed != len(tests):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

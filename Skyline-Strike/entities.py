@@ -207,17 +207,17 @@ class BulletPool:
             if not b.active:
                 b.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col)
                 return b
-        # Pool saturated: prefer replacing oldest (lowest remaining life) of same ownership
+        # Explicit saturation policy: only ever replace the oldest *same-ownership*
+        # projectile. Never steal a slot owned by the other side, and if there is no
+        # free same-ownership slot, drop the new shot (return None) rather than
+        # clobbering an active enemy/player projectile mid-flight.
         victim = None
         for b in self.items:
-            if b.from_player == from_player:
+            if b.from_player == from_player and b.active:
                 if victim is None or b.life < victim.life:
                     victim = b
         if victim is None:
-            victim = self.items[0]
-            for b in self.items:
-                if b.life < victim.life:
-                    victim = b
+            return None
         victim.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col)
         return victim
 
@@ -267,6 +267,10 @@ class Player:
         self.max_hp = 5
         self.hp = 5
         self.invuln_timer = 0.0
+        # Per-weapon cooldown timers. Switching weapons never resets or shortens
+        # another weapon's cooldown (which previously let players alternate fire to
+        # bypass slow weapons like the railgun). See the `fire_timer` property.
+        self.cooldowns = [0.0] * len(self.weapons)
         self.fire_timer = 0.0
         self.overcharge_timer = 0.0
         self.recoil_offset = 0.0
@@ -315,19 +319,35 @@ class Player:
         if not keep_hp:
             self.hp = self.max_hp
         self.invuln_timer = 0.5
-        self.fire_timer = 0.0
+        self.cooldowns = [0.0] * len(self.weapons)
         self.overcharge_timer = 0.0
         self.recoil_offset = 0.0
         self.muzzle_timer = 0.0
+        # Hide the muzzle flash: reset() is also called on sector transitions and
+        # restarts, and the normal expiry branch only runs while muzzle_timer > 0,
+        # so leaving the node visible here would leave a stale flash on screen.
+        self.muzzle_node.opacity = 0.0
+        set_pos(self.muzzle_node, -999.0, 999.0)
         self.sync_visuals(visible=True)
 
     def equip(self, idx):
         self.weapon_idx = idx % len(self.weapons)
         self.gun_sprite.texture = self.gun_textures[self.weapon_idx]
         self.recoil_offset = 2.0
-        self.fire_timer = min(self.fire_timer, 0.05)
+        # NOTE: switching weapons does NOT reset or shorten any weapon's cooldown.
+        # Each weapon tracks its own timer (see the `fire_timer` property), so swapping
+        # away from a slow weapon (e.g. the railgun) and back can never bypass its
+        # cooldown by alternating fire.
         self.sync_visuals(visible=True)
         return self.weapons[self.weapon_idx]
+
+    @property
+    def fire_timer(self):
+        return self.cooldowns[self.weapon_idx]
+
+    @fire_timer.setter
+    def fire_timer(self, value):
+        self.cooldowns[self.weapon_idx] = value
 
     def current_weapon(self):
         return self.weapons[self.weapon_idx]
@@ -519,7 +539,11 @@ class Player:
         fell = False
         if self.y > 92.0:
             fell = True
-            self.take_damage(1, fx, play_sfx)
+            # The chasm penalty is unconditional and must not be swallowed by combat
+            # invulnerability (take_damage() early-returns while invuln_timer > 0),
+            # otherwise a fall immediately after being hit costs no shield.
+            if self.hp > 0:
+                self.hp = self.hp - 1
             if self.hp > 0:
                 self.x = self.safe_x
                 self.y = self.safe_y
