@@ -415,4 +415,8 @@ def generate_endless_chunk(chunk_idx, seed):
         "pickups": pickups,
         "beacon": (beacon_x, last_y),
         "has_boss": has_boss,
+        # Surface the selected boss so the loader can apply its real name/HP
+        # (the HUD had always shown the generic "SKY SENTINEL" at 180 HP before).
+        "boss_name": boss_name,
+        "boss_hp": boss_hp,
     }

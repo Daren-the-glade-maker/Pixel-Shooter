@@ -342,6 +342,11 @@ class SkylineGame:
             Text2DNode(position=Vector2(0, 47), text="SKY SENTINEL", color=COL_BOSS_LBL, letter_spacing=1.0, opacity=0.0, layer=29)
         )
 
+        # 2P Link remote-player status readout (HP / score of the other device)
+        self.remote_hud = self._add_hud_child(
+            Text2DNode(position=Vector2(0, 40), text="", color=COL_HUD_SCORE, letter_spacing=0.5, opacity=0.0, layer=30)
+        )
+
         self.hud_nodes = [
             self.hud_bg, self.hud_line, self.hud_sector,
             self.hud_gun_border, self.hud_gun_fill, self.hud_gun_icon, self.hud_gun_tag,
@@ -386,6 +391,7 @@ class SkylineGame:
             self.boss_bar_fg.opacity = 0.0
             self.boss_lbl_bg.opacity = 0.0
             self.boss_label.opacity = 0.0
+            self.remote_hud.opacity = 0.0
 
     def _show_overlay(self, title, sub, line1, line2, prompt, border_col=COL_OV_CYAN):
         self.ov_border.color = border_col
@@ -408,6 +414,16 @@ class SkylineGame:
         self.toast_bg.opacity = 0.92
         self.toast_text.opacity = 1.0
         self.toast_timer = duration
+
+    def _update_remote_hud(self):
+        if self.is_2p and self.link.remote_seen:
+            self.remote_hud.text = "P2 HP{:d} SC{:05d}".format(self.link.remote_hp, self.link.remote_score)
+            self.remote_hud.opacity = 1.0
+        else:
+            self.remote_hud.opacity = 0.0
+
+    def _hide_remote_hud(self):
+        self.remote_hud.opacity = 0.0
 
     def _save_best(self):
         if self.score > self.best_score:
@@ -492,10 +508,17 @@ class SkylineGame:
         self.fx.clear()
         self.bullets.clear()
         self.enemies.load_sector(sec["enemies"])
-        if self.is_endless and sec.get("has_boss") and self.enemies.boss_slot is not None:
-            bhp = sec.get("boss_hp", 180)
-            self.enemies.boss_slot.hp = bhp
-            self.enemies.boss_slot.max_hp = bhp
+        if self.enemies.boss_slot is not None:
+            if self.is_endless and sec.get("has_boss"):
+                # Endless chunks generate a named boss with its own HP; apply it so
+                # the HUD/boss bar reflect the actual encounter instead of a generic
+                # "SKY SENTINEL" at a fixed 180 HP.
+                bhp = int(sec.get("boss_hp", 180))
+                self.enemies.boss_slot.hp = bhp
+                self.enemies.boss_slot.max_hp = bhp
+                self.boss_label.text = sec.get("boss_name", "SKY SENTINEL")
+            else:
+                self.boss_label.text = "SKY SENTINEL"
 
         # Setup pickups
         self.pickups = []
@@ -538,11 +561,18 @@ class SkylineGame:
         self._refresh_title_pickers()
 
     def _start_new_game(self):
+        # Persist any record the current run may have set before we discard it.
+        # This is reached from the title screen, from game-over/victory retry, and
+        # from the pause screen's "B: RESTART RUN", so without it a run that already
+        # beat the saved best would be thrown away with no way to recover it.
+        self._save_best()
         try:
             engine_audio.stop(3)
         except Exception:
             pass
         self._hide_overlay()
+        self.shake_timer = 0.0
+        self.shake_mag = 0.0
         self.is_endless = (self.pick_mode == 1)
         self.is_2p = (self.pick_players == 1)
         self._link_announced = False
@@ -672,6 +702,11 @@ class SkylineGame:
         self.time_acc += dt
         if self.shake_timer > 0.0:
             self.shake_timer = max(0.0, self.shake_timer - dt)
+            if self.shake_timer == 0.0:
+                # Decay the magnitude when the timer elapses; otherwise a single strong
+                # effect (e.g. railgun shake 2.2) would pin every later shake to that
+                # strength for the rest of the session, including across restarts.
+                self.shake_mag = 0.0
 
         if self.state == STATE_TITLE:
             intro_t = min(1.0, self.time_acc / 1.2)
@@ -776,6 +811,8 @@ class SkylineGame:
 
         if self.state in (STATE_GAMEOVER, STATE_VICTORY):
             self.fx.update(dt)
+            self.remote_sprite.opacity = 0.0
+            self._hide_remote_hud()
             self.ov_prompt.opacity = 1.0 if ((int(self.time_acc * 3.0) & 1) == 0) else 0.45
             self._update_world_render()
             if engine_io.A.is_just_pressed or engine_io.B.is_just_pressed:
@@ -863,9 +900,17 @@ class SkylineGame:
                 set_pos(self.remote_sprite, self.link.remote_x, self.link.remote_y)
                 self.remote_sprite.scale.x = 1.0 if self.link.remote_facing >= 0 else -1.0
                 self.remote_sprite.opacity = 1.0
+                # Surface the peer's received HP/score (received data currently drives
+                # display only; shared combat/world sync is still a design gap).
+                self._update_remote_hud()
                 if self.link.remote_sector > self.sector_idx:
                     self._load_sector(self.link.remote_sector, reset_hp=False)
                     return
+            else:
+                # Cable unplugged or peer stopped sending: drop the stale ghost instead
+                # of leaving the last remote position frozen on screen forever.
+                self.remote_sprite.opacity = 0.0
+                self._hide_remote_hud()
 
         if self.player.hp <= 0:
             self.player.stop_rumble()
