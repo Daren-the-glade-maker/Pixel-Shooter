@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d19">
+  <title>Skyline Emulator · Thumby Color</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d19;
+      --panel: rgba(16, 25, 43, .88);
+      --line: rgba(129, 177, 217, .19);
+      --muted: #94a7bd;
+      --text: #eff7ff;
+      --cyan: #61e5ef;
+      --violet: #ba8cff;
+      --lime: #b5f28a;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text);
+      background: radial-gradient(ellipse at 50% -12%, #1d3552 0, transparent 42%),
+        radial-gradient(ellipse at 90% 70%, rgba(74, 47, 114, .17), transparent 36%), var(--bg);
+    }
+    button { font: inherit; }
+    .shell { width: min(1160px, calc(100% - 36px)); margin: 0 auto; padding: 30px 0 42px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-bottom: 42px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid rgba(97,229,239,.5); border-radius: 11px; color: var(--cyan); background: rgba(97,229,239,.08); box-shadow: 0 0 28px rgba(97,229,239,.13); }
+    .live-pill { display: flex; align-items: center; gap: 8px; color: #b7c7d8; border: 1px solid var(--line); border-radius: 99px; padding: 8px 12px; font: 700 10px/1 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 12px var(--lime); }
+    .intro { max-width: 760px; margin: 0 auto 35px; text-align: center; }
+    .eyebrow { color: var(--cyan); font: 700 11px/1 ui-monospace, monospace; letter-spacing: .2em; text-transform: uppercase; }
+    h1 { margin: 13px 0 12px; font-size: clamp(34px, 6vw, 62px); line-height: .98; letter-spacing: -.055em; }
+    h1 span { color: var(--cyan); }
+    .intro p { max-width: 580px; margin: 0 auto; color: var(--muted); font-size: 15px; line-height: 1.7; }
+    .picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 850px; margin: 0 auto; }
+    .game-card { position: relative; overflow: hidden; min-height: 220px; border: 1px solid var(--line); border-radius: 17px; padding: 24px; text-align: left; color: var(--text); cursor: pointer; background: linear-gradient(145deg, rgba(22, 38, 61, .96), rgba(13, 21, 37, .96)); transition: transform .18s, border-color .18s, box-shadow .18s; }
+    .game-card::after { content: ""; position: absolute; right: -45px; bottom: -92px; width: 230px; height: 200px; border-radius: 50%; opacity: .12; filter: blur(3px); background: var(--accent); }
+    .game-card:hover, .game-card:focus-visible { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent), white 16%); box-shadow: 0 16px 42px rgba(0,0,0,.23), 0 0 30px color-mix(in srgb, var(--accent), transparent 88%); outline: none; }
+    .game-card.arena { --accent: var(--violet); }
+    .game-card.strike { --accent: var(--cyan); }
+    .card-top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; }
+    .card-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent), transparent 89%); border: 1px solid color-mix(in srgb, var(--accent), transparent 72%); }
+    .arrow { color: var(--accent); font-size: 22px; transition: transform .18s; }
+    .game-card:hover .arrow { transform: translateX(4px); }
+    .game-card h2 { position: relative; z-index: 1; margin: 25px 0 7px; font-size: 23px; letter-spacing: -.035em; }
+    .game-card p { position: relative; z-index: 1; max-width: 325px; margin: 0; color: #9eb0c4; font-size: 13px; line-height: 1.55; }
+    .card-path { position: relative; z-index: 1; display: inline-block; margin-top: 17px; color: var(--accent); font: 11px/1.3 ui-monospace, monospace; }
+    .note { max-width: 850px; margin: 19px auto 0; color: #75869b; text-align: center; font: 11px/1.6 ui-monospace, monospace; }
+
+    #playView { display: none; }
+    .play-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; max-width: 950px; margin: 0 auto 17px; }
+    .play-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .back-button, .secondary-button { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: #c7d4e3; background: rgba(255,255,255,.035); cursor: pointer; }
+    .back-button:hover, .secondary-button:hover { border-color: rgba(97,229,239,.5); color: white; }
+    .play-title h2 { margin: 0; overflow: hidden; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
+    .play-title small { display: block; margin-top: 4px; color: var(--muted); font: 10px ui-monospace, monospace; }
+    .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font: 11px ui-monospace, monospace; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #8293a7; }
+    .status[data-state="ready"] .status-dot { background: var(--lime); box-shadow: 0 0 10px var(--lime); }
+    .status[data-state="error"] .status-dot { background: #ff7288; box-shadow: 0 0 10px #ff7288; }
+    .console-layout { display: grid; grid-template-columns: minmax(0, 1fr) 238px; gap: 17px; align-items: stretch; max-width: 950px; margin: 0 auto; }
+    .screen-shell { display: grid; place-items: center; min-height: 540px; padding: 24px; border: 1px solid rgba(133, 184, 227, .22); border-radius: 20px; background: radial-gradient(ellipse, rgba(54,83,117,.3), transparent 66%), linear-gradient(145deg,#101c2d,#0a111e); box-shadow: inset 0 1px rgba(255,255,255,.035), 0 24px 70px rgba(0,0,0,.24); }
+    .device { position: relative; padding: 17px; border: 1px solid rgba(255,255,255,.12); border-radius: 20px; background: linear-gradient(145deg, #26354a, #121a27 72%); box-shadow: 0 18px 40px rgba(0,0,0,.5), inset 0 1px rgba(255,255,255,.13); }
+    .device::before { content: "THUMBY COLOR"; display: block; margin: 0 0 11px 2px; color: #778a9e; font: 8px ui-monospace, monospace; letter-spacing: .2em; }
+    #screen { display: block; width: min(62vw, 430px); height: min(62vw, 430px); image-rendering: pixelated; image-rendering: crisp-edges; background: #080d19; border: 2px solid #030609; border-radius: 4px; }
+    .bezel-label { display: flex; justify-content: space-between; margin: 10px 2px 0; color: #66788d; font: 8px ui-monospace, monospace; letter-spacing: .12em; }
+    .side-panel { display: flex; flex-direction: column; gap: 13px; }
+    .panel { border: 1px solid var(--line); border-radius: 14px; padding: 17px; background: var(--panel); }
+    .panel h3 { margin: 0 0 12px; color: #cdd9e7; font: 700 10px ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; }
+    .key-list { display: grid; grid-template-columns: auto 1fr; gap: 9px 10px; align-items: center; color: var(--muted); font-size: 11px; }
+    kbd { min-width: 25px; border: 1px solid rgba(180,205,228,.18); border-radius: 5px; padding: 4px 6px; color: #d8e6f4; background: rgba(255,255,255,.055); text-align: center; font: 10px ui-monospace, monospace; }
+    .pad-controls { display: grid; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(2, 38px); gap: 4px; justify-content: center; margin-top: 4px; }
+    .pad-controls button, .ab-controls button { border: 1px solid rgba(164,189,214,.2); border-radius: 9px; color: #d7e6f5; background: rgba(255,255,255,.055); touch-action: none; cursor: pointer; }
+    .pad-controls button:active, .ab-controls button:active, button.down { color: #081522; border-color: var(--cyan); background: var(--cyan); }
+    .pad-controls [data-mask="4"] { grid-column: 2; grid-row: 1; }
+    .pad-controls [data-mask="16"] { grid-column: 1; grid-row: 2; }
+    .pad-controls [data-mask="8"] { grid-column: 2; grid-row: 2; }
+    .pad-controls [data-mask="32"] { grid-column: 3; grid-row: 2; }
+    .ab-controls { display: flex; justify-content: center; gap: 20px; padding: 6px 0 0; }
+    .ab-controls button { width: 42px; height: 38px; border-radius: 50%; font-weight: 800; }
+    #console { flex: 1; min-height: 85px; max-height: 160px; overflow: auto; color: #8ea3b9; font: 10px/1.55 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .tiny { margin: 11px 0 0; color: #718297; font-size: 10px; line-height: 1.55; }
+    .hidden { display: none !important; }
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 24px, 560px); padding-top: 18px; }
+      header { margin-bottom: 30px; }
+      .picker { grid-template-columns: 1fr; }
+      .game-card { min-height: 188px; }
+      .console-layout { grid-template-columns: 1fr; }
+      .screen-shell { min-height: initial; padding: 18px; }
+      #screen { width: min(72vw, 430px); height: min(72vw, 430px); }
+      .side-panel { display: grid; grid-template-columns: 1fr 1fr; }
+      .side-panel .panel:last-child { grid-column: 1 / -1; }
+      .play-head { align-items: flex-start; }
+      .status { max-width: 105px; text-align: right; }
+    }
+    @media (max-width: 430px) { .side-panel { grid-template-columns: 1fr; } .side-panel .panel:last-child { grid-column: auto; } .screen-shell { padding: 11px; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand"><span class="brand-mark">▧</span><span>Skyline <span style="color:var(--cyan)">Arcade</span></span></div>
+      <div class="live-pill"><span class="live-dot"></span> Thumby Color Emulator</div>
+    </header>
+
+    <section id="pickerView" aria-labelledby="heroTitle">
+      <div class="intro">
+        <div class="eyebrow">Tiny screen · Big city energy</div>
+        <h1 id="heroTitle">Choose your <span>game.</span></h1>
+        <p>Boot an authentic 128 × 128 Thumby Color game in your browser. Pick a cartridge to load it into the emulator.</p>
+      </div>
+      <div class="picker">
+        <button class="game-card arena" data-game="Skyline-Arena" aria-label="Boot Skyline Arena">
+          <div class="card-top"><span class="card-icon">✦</span><span class="arrow">↗</span></div>
+          <h2>Skyline Arena</h2>
+          <p>Face off against the adaptive cyborg in a rooftop duel. Bring your best timing.</p>
+          <span class="card-path">/games/Skyline-Arena/</span>
+        </button>
+        <button class="game-card strike" data-game="Skyline-Strike" aria-label="Boot Skyline Strike">
+          <div class="card-top"><span class="card-icon">⌁</span><span class="arrow">↗</span></div>
+          <h2>Skyline Strike</h2>
+          <p>Blast through neon rooftops, survive themed sectors, and take down colossal bosses.</p>
+          <span class="card-path">/games/Skyline-Strike/</span>
+        </button>
+      </div>
+      <p class="note">Runs locally in your browser · No account or game download required</p>
+    </section>
+
+    <section id="playView" aria-label="Thumby Color emulator">
+      <div class="play-head">
+        <div class="play-title">
+          <button id="backButton" class="back-button" type="button" aria-label="Back to game selection">← <span class="back-text">Games</span></button>
+          <div><h2 id="currentGame">Loading game…</h2><small id="currentPath"></small></div>
+        </div>
+        <div id="status" class="status" data-state="loading"><span class="status-dot"></span><span id="statusText">Starting emulator…</span></div>
+      </div>
+      <div class="console-layout">
+        <div class="screen-shell">
+          <div class="device"><canvas id="screen" width="128" height="128" aria-label="128 by 128 Thumby Color display"></canvas><div class="bezel-label"><span>128 × 128 RGB565</span><span>PIXEL DISPLAY</span></div></div>
+        </div>
+        <aside class="side-panel">
+          <div class="panel">
+            <h3>Keyboard</h3>
+            <div class="key-list">
+              <kbd>↑↓←→</kbd><span>Move</span><kbd>Z</kbd><span>A button</span><kbd>X</kbd><span>B button</span><kbd>Q / E</kbd><span>LB / RB</span><kbd>Esc</kbd><span>Menu / pause</span>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>Touch controls</h3>
+            <div class="pad-controls" aria-label="Directional controls">
+              <button type="button" data-mask="4" aria-label="Up">↑</button><button type="button" data-mask="16" aria-label="Left">←</button><button type="button" data-mask="8" aria-label="Down">↓</button><button type="button" data-mask="32" aria-label="Right">→</button>
+            </div>
+            <div class="ab-controls"><button type="button" data-mask="1" aria-label="A button">A</button><button type="button" data-mask="2" aria-label="B button">B</button></div>
+          </div>
+          <div class="panel" style="flex:1">
+            <h3>Emulator log</h3><div id="console" aria-live="polite">Waiting for cartridge…</div>
+            <p class="tiny">Keyboard focus stays with the game while it runs. Click the screen once if keys are intercepted by your browser.</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    const BUTTONS = { A: 1, B: 2, UP: 4, DOWN: 8, LEFT: 16, RIGHT: 32, LB: 64, RB: 128, MENU: 256 };
+    const pickerView = document.querySelector('#pickerView');
+    const playView = document.querySelector('#playView');
+    const canvas = document.querySelector('#screen');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.imageSmoothingEnabled = false;
+    const image = ctx.createImageData(128, 128);
+    const consoleEl = document.querySelector('#console');
+    const statusEl = document.querySelector('#status');
+    const statusText = document.querySelector('#statusText');
+    const keysDown = new Set();
+    const touchMasks = new Set();
+    let pressedMask = 0;
+    let mp = null;
+    let gameName = '';
+    let running = false;
+    let busy = false;
+    let lastFrame = 0;
+
+    const log = (line) => {
+      const text = String(line ?? '').trim();
+      if (!text) return;
+      const lines = (consoleEl.textContent + '\n' + text).trim().split('\n').slice(-9);
+      consoleEl.textContent = lines.join('\n');
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+      if (/Traceback|Error|Exception/.test(text)) console.error('[Thumby]', text);
+    };
+    function setStatus(state, text) {
+      statusEl.dataset.state = state;
+      statusText.textContent = text;
+    }
+    function updateMask() {
+      let mask = 0;
+      for (const key of keysDown) mask |= keyMasks.get(key) || 0;
+      for (const bit of touchMasks) mask |= bit;
+      pressedMask = mask;
+      document.querySelectorAll('[data-mask]').forEach((b) => b.classList.toggle('down', touchMasks.has(Number(b.dataset.mask))));
+    }
+    const keyMasks = new Map([
+      ['ArrowUp', BUTTONS.UP], ['ArrowDown', BUTTONS.DOWN], ['ArrowLeft', BUTTONS.LEFT], ['ArrowRight', BUTTONS.RIGHT],
+      ['z', BUTTONS.A], ['Z', BUTTONS.A], ['x', BUTTONS.B], ['X', BUTTONS.B],
+      ['q', BUTTONS.LB], ['Q', BUTTONS.LB], ['e', BUTTONS.RB], ['E', BUTTONS.RB],
+      ['Escape', BUTTONS.MENU], ['Enter', BUTTONS.A], [' ', BUTTONS.A], ['Tab', BUTTONS.MENU],
+    ]);
+    window.addEventListener('keydown', (event) => {
+      if (keyMasks.has(event.key)) { event.preventDefault(); keysDown.add(event.key); updateMask(); }
+    });
+    window.addEventListener('keyup', (event) => {
+      if (keyMasks.has(event.key)) { event.preventDefault(); keysDown.delete(event.key); updateMask(); }
+    });
+    window.addEventListener('blur', () => { keysDown.clear(); touchMasks.clear(); updateMask(); });
+    document.querySelectorAll('[data-mask]').forEach((button) => {
+      const bit = Number(button.dataset.mask);
+      button.addEventListener('pointerdown', (event) => { event.preventDefault(); button.setPointerCapture?.(event.pointerId); touchMasks.add(bit); updateMask(); });
+      for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(name, () => { touchMasks.delete(bit); updateMask(); });
+    });
+
+    function drawRgb565(memory, ptr) {
+      const bytes = memory.HEAPU8;
+      const data = image.data;
+      for (let i = 0; i < 128 * 128; i++) {
+        const px = bytes[ptr + i * 2] | (bytes[ptr + i * 2 + 1] << 8);
+        const r = (px >> 11) & 31, g = (px >> 5) & 63, b = px & 31;
+        const o = i * 4;
+        data[o] = (r << 3) | (r >> 2);
+        data[o + 1] = (g << 2) | (g >> 4);
+        data[o + 2] = (b << 3) | (b >> 2);
+        data[o + 3] = 255;
+      }
+      ctx.putImageData(image, 0, 0);
+      lastFrame++;
+    }
+
+    async function runPython(code) {
+      const M = mp._module;
+      const len = M.lengthBytesUTF8(code);
+      const buf = M._malloc(len + 1);
+      M.stringToUTF8(code, buf, len + 1);
+      const value = M._malloc(12);
+      M.setValue(value, 0, 'i32');
+      try {
+        await M.ccall('mp_js_do_exec_async', 'number', ['pointer', 'number', 'pointer'], [buf, len, value], { async: true });
+        const kind = M.getValue(value, 'i32');
+        if (kind === -1) {
+          const strLen = M.getValue(value + 4, 'i32');
+          const strPtr = M.getValue(value + 8, 'i32');
+          const raw = M.UTF8ToString(strPtr, strLen);
+          M._free(strPtr);
+          const [errType, errMsg] = raw.split('\x04');
+          const err = new Error(errMsg || errType || 'PythonError');
+          err.name = errType || 'PythonError';
+          throw err;
+        }
+        if (kind === 5) {
+          const strLen = M.getValue(value + 4, 'i32');
+          const strPtr = M.getValue(value + 8, 'i32');
+          const raw = M.UTF8ToString(strPtr, strLen);
+          M._free(strPtr);
+          return raw;
+        }
+        return null;
+      } finally {
+        M._free(buf);
+        M._free(value);
+      }
+    }
+
+    async function mountGame(name, target) {
+      const response = await fetch('/games-manifest.json', { cache: 'no-cache' });
+      if (!response.ok) throw new Error(`Could not load game manifest (${response.status})`);
+      const manifest = await response.json();
+      const paths = manifest[name];
+      if (!Array.isArray(paths)) throw new Error(`No files registered for ${name}`);
+      const prefix = `${name}/`;
+      const limiter = 8;
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(limiter, paths.length) }, async () => {
+        while (next < paths.length) {
+          const rel = paths[next++];
+          const url = `/${rel.split('/').map(encodeURIComponent).join('/')}`;
+          const fileResponse = await fetch(url);
+          if (!fileResponse.ok) throw new Error(`Could not load ${rel} (${fileResponse.status})`);
+          const bytes = new Uint8Array(await fileResponse.arrayBuffer());
+          const virtualPath = `${target}/${rel.slice(prefix.length)}`;
+          const slash = virtualPath.lastIndexOf('/');
+          mp.FS.mkdirTree(virtualPath.slice(0, slash));
+          mp.FS.writeFile(virtualPath, bytes);
+        }
+      }));
+    }
+
+    function bootCode(name, target) {
+      const isArena = name === 'Skyline-Arena';
+      const saveName = isArena ? 'SkylineArena' : 'SkylineStrike';
+      const cls = isArena ? 'SkylineArena' : 'SkylineGame';
+      const originalCall = isArena ? 'SkylineArena().run()' : 'SkylineGame().run()';
+      return `
+import sys, os, engine_main, engine_save
+sys.modules.pop("game", None)
+sys.modules.pop("arena_logic", None)
+engine_save._init_saves_dir("/Saves/Games/${saveName}")
+sys.path.append("${target}")
+os.chdir("${target}")
+with open("${target}/main.py") as f:
+    src = f.read()
+assert src.lstrip().startswith("import engine_main"), "main.py must import engine_main first"
+namespace = {"__name__": "__main__"}
+exec(src.replace("${originalCall}", "g = ${cls}(headless_fast=True)"), namespace)
+g = namespace["g"]
+def __emu_tick(n=1):
+    for _ in range(n):
+        g.tick_once()
+print("__EMU_READY__")
+`;
+    }
+
+    async function openGame(name) {
+      if (busy) return;
+      busy = true;
+      running = false;
+      gameName = name;
+      document.querySelector('#currentGame').textContent = name.replace('-', ' ');
+      document.querySelector('#currentPath').textContent = `/games/${name}/`;
+      pickerView.classList.add('hidden');
+      playView.style.display = 'block';
+      consoleEl.textContent = 'Preparing virtual game directory…';
+      setStatus('loading', 'Loading game…');
+      try {
+        if (!mp) {
+          log('Loading the official TinyCircuits MicroPython/WASM runtime…');
+          globalThis.main_call = () => {};
+          globalThis.get_pressed_buttons = () => pressedMask;
+          globalThis.update_display = (ptr) => { if (mp) drawRgb565(mp._module, ptr); };
+          const { loadMicroPython } = await import('./vendor/micropython.mjs');
+          mp = await loadMicroPython({
+            stdout: (line) => { log(line); if (line.includes('__EMU_READY__')) setStatus('ready', 'Game running'); },
+            stderr: (line) => { log(`stderr: ${line}`); },
+            heapsize: (520 * 1000) + (2 * 1024 * 1024),
+            linebuffer: true,
+          });
+          mp.FS.mkdirTree('/system');
+          mp.FS.mkdirTree('/games');
+          mp.FS.mkdirTree('/Saves');
+        }
+        const target = `/games/${name}`;
+        mp.FS.mkdirTree(target);
+        await mountGame(name, target);
+        log(`Mounted ${name} into ${target}`);
+        await runPython(bootCode(name, target));
+        running = true;
+        setStatus('ready', 'Game running');
+        busy = false;
+        requestAnimationFrame(frameLoop);
+      } catch (error) {
+        console.error(error);
+        log(`${error.name || 'Error'}: ${error.message || error}`);
+        setStatus('error', 'Could not boot game');
+        busy = false;
+      }
+    }
+
+    async function frameLoop() {
+      if (!running || busy) return;
+      busy = true;
+      try {
+        await runPython('__emu_tick(1)');
+      } catch (error) {
+        running = false;
+        console.error(error);
+        log(`${error.name || 'Error'}: ${error.message || error}`);
+        setStatus('error', 'Game stopped');
+      } finally {
+        busy = false;
+        if (running) requestAnimationFrame(frameLoop);
+      }
+    }
+
+    function returnToPicker() {
+      running = false;
+      busy = false;
+      keysDown.clear(); touchMasks.clear(); updateMask();
+      playView.style.display = 'none';
+      pickerView.classList.remove('hidden');
+      setStatus('loading', 'Stopped');
+      if (mp) {
+        try { mp.FS.chdir('/'); } catch {}
+        try { mp.FS.unmount?.(`/games/${gameName}`); } catch {}
+      }
+    }
+    document.querySelectorAll('[data-game]').forEach((button) => button.addEventListener('click', () => openGame(button.dataset.game)));
+    document.querySelector('#backButton').addEventListener('click', returnToPicker);
+    canvas.addEventListener('click', () => canvas.focus());
+  </script>
+</body>
+</html>
