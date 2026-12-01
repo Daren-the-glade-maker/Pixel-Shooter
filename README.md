@@ -12,7 +12,11 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 - **10 Handcrafted Rooftop Sectors** (S1 Dusk Skyline → S10 Cryo Citadel — the three core sectors S1–S3 plus seven further handcrafted sectors):
   1. **S1: Dusk Skyline** — Twilight city blocks introducing Patrol Scout Bots and Hover Drones.
   2. **S2: Neon Downtown** — Taller mid-town glass towers with Auto-Turrets and Spring Hoppers.
-  3. **S3: Apex Spire** — High-altitude rooftops culminating in the **Sky Sentinel** hovering boss arena.
+  3. **S3: Apex Spire** — High-altitude rooftops culminating in the **Sky Sentinel** hovering boss arena (boss #1).
+  4. **S4: Orbital Relay** — City finale vs. the **Siege Titan** (boss #2, giant purple tank).
+  5. **S5–S6: Canopy Edge / Elder Grove** — Forest sectors with nature-themed bots and the **Grove Warden** boss.
+  6. **S7–S8: Magma Foundry / Obsidian Core** — Volcano sectors with magma-themed bots and the **Obsidian Maw** boss.
+  7. **S9–S10: Frost Peaks / Cryo Citadel** — Ice sectors with snow-themed bots and the **Cryo Titan** boss.
 - **5 Equippable, Visually Distinct Guns** (live sprite rendered both in the player's hands and inside the HUD weapon box):
   | Gun | HUD Tag | Look | Behavior |
   | --- | --- | --- | --- |
@@ -21,12 +25,19 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
   | **Flak Shotgun** | `SHTG` | Wood-tan pump stock with chunky dual steel barrels | 4-pellet wide burst (`9 DMG × 4`) |
   | **Plasma Rifle** | `PLSM` | Cobalt chassis with glowing magenta-violet energy core | Heavy plasma bolts (`24 DMG`) |
   | **Ion Railgun** | `RAIL` | Long white & ice-blue twin-rail sniper rifle | High-velocity **piercing** beam (`34 DMG`) |
-- **5 Scripted Robotic Enemy Types with Health Bars:**
-  - **Scout Bot** (`30 HP`) — Patrols rooftop ledges and fires aimed energy bolts.
-  - **Hover Drone** (`24 HP`) — Sinusoidal hovering flyer that strafes and shoots downward.
-  - **Auto-Turret** (`55 HP`) — Heavy rooftop emplacement firing burst volleys.
-  - **Spring Hopper** (`36 HP`) — Periodic rooftop jumper that hops toward the player and fires.
-  - **Sky Sentinel** (`180 HP`) — Sector 3 hovering boss with figure-8 swoops, 3-way fan salvos, and dedicated boss health bar.
+- **Themed Enemy Sets — a different robotic roster per environment/world** (each set has its own sprites *and* attacks; the city keeps the classic four):
+  | World | Enemies |
+  | --- | --- |
+  | **City** (S1–S4) | **Scout Bot** (`30 HP`, single amber bolts) · **Hover Drone** (`24 HP`, aimed cyan shots) · **Auto-Turret** (`55 HP`, charged twin volleys) · **Spring Hopper** (`36 HP`, contact hazard) |
+  | **Forest** (S5–S6) | **Bark Walker** (`32 HP`, twin thorn bolts) · **Spore Drone** (`26 HP`, double aimed spore globs) · **Thorn Turret** (`50 HP`, charged 3-way seed fan) · **Vine Hopper** (`34 HP`, twin seed pellets on leap) |
+  | **Volcano** (S7–S8) | **Cinder Walker** (`36 HP`, fast magma bolts) · **Ember Drone** (`22 HP`, quick aimed embers) · **Magma Vent** (`54 HP`, wide 3-way eruption) · **Magma Hopper** (`40 HP`, hot pellet on leap) |
+  | **Ice** (S9–S10) | **Frost Walker** (`34 HP`, twin ice shards) · **Flurry Drone** (`24 HP`, 3-way frost fan) · **Icicle Turret** (`58 HP`, fast-charge icicle volley) · **Snow Hopper** (`38 HP`, frost fan on leap) |
+- **5 Themed Bosses — each an enlarged, cyborg-ified version of a normal enemy** (steel plating, rivets & glowing cores nod back to the rogue robots of World 1), with a dedicated boss health bar:
+  1. **Sky Sentinel** (`180 HP`, S3) — the original hovering sentinel mech; figure-8 swoops + aimed 3-way fan.
+  2. **Siege Titan** (`180 HP`, S4) — the purple tank/turret enemy cyborg-ified & enlarged: a treaded siege engine sliding the helipad and lobbing charged heavy volleys.
+  3. **Grove Warden** (`165 HP`, S6) — elder bark-walker mech with steel-banded trunk and glowing heart; wide green seed fans.
+  4. **Obsidian Maw** (`175 HP`, S8) — giant cinder walker on hydraulic pistons; leaps at you and detonates a 4-way magma burst on landing.
+  5. **Cryo Titan** (`170 HP`, S10) — glacier flurry mech over a steel endoskeleton; fast, narrow ice fans.
 - **Retro Chiptune SFX & Persistent High Score:** Procedural 11 kHz WAV sound effects across 4 audio channels plus persistent best-score saving via `engine_save`.
 
 ---
@@ -55,7 +66,7 @@ Skyline-Strike/
   weapons.py          # Definitions for all 5 equippable guns
   levels.py           # 10 handcrafted city rooftop sectors (+ endless generator)
   link.py             # 2P Link-cable networking (Tiny Game Engine engine_link)
-  assets/             # 37 generated BMP sprites/skies + WAV retro SFX (162.7 KB total)
+  assets/             # 61 generated BMP sprites/skies + WAV retro SFX (298.4 KB total)
 tools/
   generate_assets.py  # Deterministic zero-dependency pixel-art BMP & WAV generator
 tests/
@@ -75,7 +86,7 @@ tests/
 
 ## Regenerating Pixel Art & Sound Assets
 
-All 37 BMP and WAV assets are deterministically generated with Python's standard library (zero third-party dependencies):
+All 61 BMP and WAV assets (including the 12 themed enemy spritesheets and 4 themed boss spritesheets) are deterministically generated with Python's standard library (zero third-party dependencies):
 
 ```bash
 python3 tools/generate_assets.py
