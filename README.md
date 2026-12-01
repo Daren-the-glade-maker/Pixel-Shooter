@@ -1,5 +1,7 @@
 # Skyline Strike — Thumby Color 2D Rooftop Platformer Shooter
 
+> **Companion duel mode:** [Skyline Arena](Skyline-Arena/README.md) is a standalone Thumby Color 1v1 game in `Skyline-Arena/`, with an adaptive cyborg bot and SDK peer-link multiplayer. Its focused tests live in `test-arena/`.
+
 A pixelated 2D side-scrolling platformer shooter built specifically for the **Thumby Color** (RP2350, 128×128 RGB565 display) using the official **TinyCircuits Tiny Game Engine** MicroPython APIs (`engine_main`, `engine`, `engine_nodes`, `engine_resources`, `engine_draw`, `engine_io`, `engine_math`, `engine_audio`, `engine_save`) — *not* the legacy monochrome `thumby` API.
 
 All combat is strictly **blood-free**: every foe is a rogue security robot that sparks with cyan, gold, white, and steel particles when hit or dismantled.
