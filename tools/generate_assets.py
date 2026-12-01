@@ -958,6 +958,824 @@ def generate_enemies():
     write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_boss.bmp"), 56, 24, c.px)
 
 
+def stamp_frames(c, frames, cmap, fw, fh, name):
+    """Stamp a validated 2-frame spritesheet (frame0 at x=0, frame1 at x=fw)."""
+    assert len(frames) == 2, f"{name}: expected 2 frames, got {len(frames)}"
+    for fi, rows in enumerate(frames):
+        assert len(rows) == fh, f"{name} frame {fi}: {len(rows)} rows != {fh}"
+        for y, row in enumerate(rows):
+            assert len(row) == fw, (
+                f"{name} frame {fi} row {y}: len {len(row)} != {fw}: {row!r}"
+            )
+        c.stamp_ascii(fi * fw, 0, rows, cmap)
+
+
+def generate_theme_enemies():
+    """12 themed robotic enemies (4 per non-city theme), 2 frames each.
+
+    Forest = tree/nature bots, Ice = cryo bots, Volcano = magma bots.
+    All strictly mechanical/bloodless like the classic city set.
+    """
+    # ---------------------------------------------------------------- FOREST
+    # 1) BARK WALKER (2 frames of 14x14 = 28x14) — moss-capped trunk patrol bot
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "M": (86, 168, 70),     # moss highlight
+        "m": (44, 110, 46),     # moss shade
+        "b": (142, 98, 58),     # bark plates
+        "d": (98, 64, 38),      # bark shadow
+        "G": (120, 240, 100),   # green visor glow
+        "W": (230, 255, 215),   # visor glint
+        "R": (140, 152, 170),   # steel joints (rogue security robot)
+    }
+    f0 = [
+        "....KKKKKK....",
+        "...KMMMMMMK...",
+        "..KMbbbbbbmK..",
+        "..KMbGGGGbmK..",
+        "..KMbGWWGbmK..",
+        "..KddddddddK..",
+        ".RKdRRRRRRdKR.",
+        ".KRRddddddRRK.",
+        "..KddRRRRddK..",
+        "...KRRRRRRK...",
+        "..KRRKKKRRK...",
+        ".KRK.....KRK..",
+        ".KRRK...KRRK..",
+        "..KKK.....KKK.",
+    ]
+    f1 = [
+        "....KKKKKK....",
+        "...KMMMMMMK...",
+        "..KMbbbbbbmK..",
+        "..KMbGGGGbmK..",
+        "..KMbWWGGbmK..",
+        "..KddddddddK..",
+        ".RKdRRRRRRdKR.",
+        ".KRRddddddRRK.",
+        "..KddRRRRddK..",
+        "...KRRRRRRK...",
+        "..KRRKKKRRK...",
+        "...KRK..KRK...",
+        "..KRRK..KRRK..",
+        "..KKK....KKK..",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_bark")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_bark.bmp"), 28, 14, c.px)
+
+    # 2) SPORE DRONE (2 frames of 14x12 = 28x12) — floating mushroom spotter
+    c = Canvas(28, 12, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "P": (224, 110, 150),   # cap pink
+        "p": (160, 70, 110),    # cap shade
+        "S": (245, 225, 180),   # gills / spores cream
+        "G": (140, 235, 110),   # spore-glow optic
+        "C": (90, 105, 130),    # steel chassis
+        "F": (255, 210, 90),    # thruster flame
+    }
+    f0 = [
+        "..KKKKKKKKKK..",
+        ".KPPPPPPPPPPK.",
+        "KPPPPPPPPPPPPK",
+        "KpPPSSPPSSpPPK",
+        ".KpSSSSSSSSpK.",
+        "..KKKKKKKKKK..",
+        "...KCCCCCCK...",
+        "..KCGGCCGGCK..",
+        "..KCCCCCCCCK..",
+        "...KKKKKKKK...",
+        ".....KFFK.....",
+        "......FF......",
+    ]
+    f1 = [
+        "..KKKKKKKKKK..",
+        ".KPPPPPPPPPPK.",
+        "KPPPPPPPPPPPPK",
+        "KpPPSSPPSSpPPK",
+        ".KpSSSSSSSSpK.",
+        "..KKKKKKKKKK..",
+        "...KCCCCCCK...",
+        "..KCCGGCCGCK..",
+        "..KCCCCCCCCK..",
+        "...KKKKKKKK...",
+        "....KFFFFK....",
+        ".....FFFF.....",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 12, "enemy_spore")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_spore.bmp"), 28, 12, c.px)
+
+    # 3) THORN TURRET (2 frames of 16x14 = 32x14) — rooted bud cannon (frame1 = charge)
+    c = Canvas(32, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "L": (140, 220, 110),   # leaf highlight
+        "l": (70, 150, 60),     # leaf
+        "d": (46, 104, 48),     # dark leaf
+        "S": (120, 175, 90),    # stem
+        "G": (130, 245, 110),   # bud glow idle
+        "O": (255, 240, 130),   # charging gold
+        "W": (255, 255, 235),   # charge core
+        "R": (130, 142, 160),   # steel root plate
+    }
+    f0 = [
+        ".....KKKKKK.....",
+        "....KLLLLLLK....",
+        "...KllllllllK...",
+        "...KlGGGGGGlK...",
+        "...KlGGWWGGlK...",
+        "...KllllllllK...",
+        "..KSSSSSSSSSSK..",
+        ".KlSSSSSSSSSSlK.",
+        "..KSSKSSSSKSSK..",
+        "...KKDDDDDDKK...",
+        "..KRRRRRRRRRRK..",
+        ".KRKRRRRRRRRKRK.",
+        ".KRK.RRRRRR.KRK.",
+        ".KKK..KKKK..KKK.",
+    ]
+    f1 = [
+        ".....KKKKKK.....",
+        "....KLLLLLLK....",
+        "...KllllllllK...",
+        "...KlOOOOOOlK...",
+        "...KlOOWWOOlK...",
+        "...KllllllllK...",
+        "..KSSSSSSSSSSK..",
+        ".KlSSSSSSSSSSlK.",
+        "..KSSKSSSSKSSK..",
+        "...KKDDDDDDKK...",
+        "..KRRRRRRRRRRK..",
+        ".KRKRRRRRRRRKRK.",
+        ".KRK.RRRRRR.KRK.",
+        ".KKK..KKKK..KKK.",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 16, 14, "enemy_thorn")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_thorn.bmp"), 32, 14, c.px)
+
+    # 4) VINE HOPPER (2 frames of 14x14 = 28x14) — coiled seed-pod jumper
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "V": (96, 190, 80),     # vine highlight
+        "v": (52, 130, 54),     # vine coil
+        "G": (150, 240, 110),   # seed-glow eyes
+        "W": (235, 255, 220),   # eye glint
+        "B": (176, 130, 70),    # seed pod shell
+        "S": (150, 160, 175),   # steel spring
+    }
+    f0 = [
+        "..............",
+        "..............",
+        "...KKKKKKKK...",
+        "..KVVVVVVVVK..",
+        ".KVBBBBBBBBVK.",
+        ".KVBGGWWGGBVK.",
+        ".KVBBBBBBBBVK.",
+        ".KvvvvvvvvvvK.",
+        "..KvvvvvvvvK..",
+        "...KSSKKSSK...",
+        "..KSSK..KSSK..",
+        ".K.KSSSSK.K...",
+        ".KKK....KKK...",
+        "..............",
+    ]
+    f1 = [
+        "...KKKKKKKK...",
+        "..KVVVVVVVVK..",
+        ".KVBBBBBBBBVK.",
+        ".KVBGGWWGGBVK.",
+        ".KVBBBBBBBBVK.",
+        ".KvvvvvvvvvvK.",
+        "..KvvvvvvvvK..",
+        "...KSSKKSSK...",
+        "..KS......SK..",
+        "..KS......SK..",
+        ".KKSS....SSKK.",
+        ".KK.....KK....",
+        "..............",
+        "..............",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_vine")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_vine.bmp"), 28, 14, c.px)
+
+    # ------------------------------------------------------------------ ICE
+    # 5) FROST WALKER (2 frames of 14x14 = 28x14) — crystal-armored patrol bot
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "C": (240, 252, 255),   # crystal horns
+        "I": (200, 240, 255),   # ice highlight
+        "i": (120, 190, 235),   # ice mid
+        "d": (60, 120, 180),    # ice dark
+        "V": (90, 230, 255),    # visor glow
+        "W": (255, 255, 255),   # visor glint
+        "G": (150, 165, 185),   # steel tread
+    }
+    f0 = [
+        "...CKKKKKKC...",
+        "...KIIIIIIK...",
+        "..KIIiiiiIIK..",
+        "..KIIVVVVVIK..",
+        "..KIIVWWVVIK..",
+        "..KddddddddK..",
+        ".KKIIiiiiIIK..",
+        ".KGIiIIIIiIGK.",
+        "..KiiiiiiiiK..",
+        "...KGGGGGGK...",
+        "..KGDGDGDGDK..",
+        "..KDGDGDGDGK..",
+        "...KKKKKKKK...",
+        "..............",
+    ]
+    f1 = [
+        "...CKKKKKKC...",
+        "...KIIIIIIK...",
+        "..KIIiiiiIIK..",
+        "..KIIVWWVVIK..",
+        "..KIIVVVVVIK..",
+        "..KddddddddK..",
+        ".KKIIiiiiIIK..",
+        ".KGIiIIIIiIGK.",
+        "..KiiiiiiiiK..",
+        "...KGGGGGGK...",
+        "..KDGDGDGDGK..",
+        "..KGDGDGDGDK..",
+        "...KKKKKKKK...",
+        "..............",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_frost")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_frost.bmp"), 28, 14, c.px)
+
+    # 6) FLURRY DRONE (2 frames of 14x12 = 28x12) — snowflake-rotor floater
+    c = Canvas(28, 12, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "R": (235, 248, 255),   # rotor white
+        "B": (150, 205, 240),   # hull light blue
+        "b": (90, 150, 205),    # hull shade
+        "L": (210, 238, 255),   # hull sheen
+        "C": (120, 245, 255),   # optic
+        "W": (255, 255, 255),   # optic glint
+        "F": (170, 230, 255),   # frost thruster
+    }
+    f0 = [
+        ".RRRRRRRRRRRR.",
+        "......KK......",
+        "...KKLLLLKK...",
+        "..KLLBBBBBBK..",
+        ".KLBBBCWCBBbK.",
+        ".KBBBCWCBBbbK.",
+        ".KBBBBBBBBbbK.",
+        "..KbbbbbbbbK..",
+        "...KKKKKKKK...",
+        ".....KFFK.....",
+        "......FF......",
+        "..............",
+    ]
+    f1 = [
+        "....RRRRRR....",
+        "......KK......",
+        "...KKLLLLKK...",
+        "..KLLBBBBBBK..",
+        ".KLBBCCWCBBbK.",
+        ".KBBBCCWCBBbK.",
+        ".KBBBBBBBBbbK.",
+        "..KbbbbbbbbK..",
+        "...KKKKKKKK...",
+        "......FF......",
+        ".....FFFF.....",
+        "......FF......",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 12, "enemy_flurry")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_flurry.bmp"), 28, 12, c.px)
+
+    # 7) ICICLE TURRET (2 frames of 16x14 = 32x14) — crystal emplacement (frame1 = charge)
+    c = Canvas(32, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "C": (250, 254, 255),   # crystal tip
+        "I": (210, 245, 255),   # ice highlight
+        "i": (130, 195, 240),   # ice mid
+        "d": (60, 120, 180),    # dark ice
+        "V": (110, 235, 255),   # sensor idle
+        "W": (255, 255, 240),   # charge core
+        "G": (150, 165, 185),   # steel base
+    }
+    f0 = [
+        ".....KKKKKK.....",
+        "....KIIIIIIK....",
+        "...KIiiiiiiIK...",
+        "...KIVVVVVVIK...",
+        "...KIVVWWVVIK...",
+        "...KddddddddK...",
+        "..KIiddddddiIK..",
+        ".KKIiIIIIiIKK...",
+        "...KIiIIIIiIK...",
+        "..KGGGGGGGGGGK..",
+        ".KGGKGGGGGGGGKGK",
+        ".KGGK.GGGGGG.KGK",
+        ".KKK..GGGG..KKK.",
+        "................",
+    ]
+    f1 = [
+        ".....KKKKKK.....",
+        "....KIIIIIIK....",
+        "...KIiiiiiiIK...",
+        "...KIWWWWWWIK...",
+        "...KIWWWWWWIK...",
+        "...KddddddddK...",
+        "..KIiddddddiIK..",
+        ".KKIiIIIIiIKK...",
+        "...KIiIIIIiIK...",
+        "..KGGGGGGGGGGK..",
+        ".KGGKGGGGGGGGKGK",
+        ".KGGK.GGGGGG.KGK",
+        ".KKK..GGGG..KKK.",
+        "................",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 16, 14, "enemy_icicle")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_icicle.bmp"), 32, 14, c.px)
+
+    # 8) SNOW HOPPER (2 frames of 14x14 = 28x14) — snowball jumper w/ icicle fangs
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "S": (245, 252, 255),   # snow highlight
+        "s": (200, 226, 245),   # snow shade
+        "i": (150, 200, 235),   # icicle
+        "V": (90, 220, 255),    # visor
+        "W": (255, 255, 255),   # visor glint
+        "C": (170, 185, 205),   # steel feet
+    }
+    f0 = [
+        "..............",
+        "..............",
+        "...KKKKKKKK...",
+        "..KSSSSSSSSK..",
+        ".KSSSSSSSSSSK.",
+        ".KSSVVVVVVSSK.",
+        ".KSSVWWWWVSSK.",
+        ".KSSSSSSSSSSK.",
+        ".KsiCiiiiCisK.",
+        "..KsiiiiiisK..",
+        "...KiiKKiiK...",
+        "..KCCK..KCCK..",
+        ".KCCC....KCCK.",
+        ".KKKK....KKKK.",
+    ]
+    f1 = [
+        "...KKKKKKKK...",
+        "..KSSSSSSSSK..",
+        ".KSSSSSSSSSSK.",
+        ".KSSVVVVVVSSK.",
+        ".KSSVWWWWVSSK.",
+        ".KSSSSSSSSSSK.",
+        ".KsiCiiiiCisK.",
+        "..KsiiiiiisK..",
+        "...KiiKKiiK...",
+        "..KC......CK..",
+        "..KC......CK..",
+        ".KCC......CCK.",
+        ".KKK......KKK.",
+        "..............",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_snowhop")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_snowhop.bmp"), 28, 14, c.px)
+
+    # --------------------------------------------------------------- LAVA
+    # 9) CINDER WALKER (2 frames of 14x14 = 28x14) — obsidian patrol bot w/ magma veins
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "O": (235, 120, 40),    # magma bright
+        "V": (255, 160, 60),    # visor
+        "R": (255, 200, 90),    # magma hot
+        "D": (54, 44, 52),      # obsidian
+        "d": (34, 28, 36),      # obsidian dark
+        "C": (140, 150, 170),   # steel
+    }
+    f0 = [
+        "....KKKKKK....",
+        "...KddddddK...",
+        "..KdOOOOOOdK..",
+        "..KdOVVRRVdK..",
+        "..KdOVVRRVdK..",
+        "..KddddddddK..",
+        ".KKdOOOOOOdK..",
+        ".KCddDDDDddCK.",
+        "..KDDDDDDDDK..",
+        "...KCCCCCCK...",
+        "..KDCDCDCDCDK.",
+        "..KCDCDCDCDCK.",
+        "...KKKKKKKK...",
+        "..............",
+    ]
+    f1 = [
+        "....KKKKKK....",
+        "...KddddddK...",
+        "..KdOOOOOOdK..",
+        "..KdORRRRRdK..",
+        "..KdORRRRRdK..",
+        "..KddddddddK..",
+        ".KKdOOOOOOdK..",
+        ".KCddDDDDddCK.",
+        "..KDDDDDDDDK..",
+        "...KCCCCCCK...",
+        "..KCDCDCDCDCK.",
+        "..KDCDCDCDCDK.",
+        "...KKKKKKKK...",
+        "..............",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_cinder")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_cinder.bmp"), 28, 14, c.px)
+
+    # 10) EMBER DRONE (2 frames of 14x12 = 28x12) — heated basalt flyer
+    c = Canvas(28, 12, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "R": (220, 180, 120),   # hot steel rotor
+        "B": (70, 56, 66),      # basalt hull
+        "b": (44, 36, 44),      # hull shade
+        "L": (120, 96, 100),    # hull sheen
+        "C": (255, 150, 50),    # magma optic
+        "W": (255, 235, 180),   # optic glint
+        "F": (255, 130, 40),    # flame
+        "f": (255, 90, 30),     # flame core
+    }
+    f0 = [
+        ".RRRRRRRRRRRR.",
+        "......KK......",
+        "...KKLLLLKK...",
+        "..KLLBBBBBBK..",
+        ".KLBBCWCBBbbK.",
+        ".KBBBCWCBBbbK.",
+        ".KBBBBBBBBbbK.",
+        "..KbbbbbbbbK..",
+        "...KKKKKKKK...",
+        ".....KFFK.....",
+        "......FF......",
+        "..............",
+    ]
+    f1 = [
+        "....RRRRRR....",
+        "......KK......",
+        "...KKLLLLKK...",
+        "..KLLBBBBBBK..",
+        ".KLBBCCWCBBbK.",
+        ".KBBBCCWCBBbK.",
+        ".KBBBBBBBBbbK.",
+        "..KbbbbbbbbK..",
+        "...KKKKKKKK...",
+        "......FF......",
+        ".....FFFF.....",
+        "......ff......",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 12, "enemy_ember")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_ember.bmp"), 28, 12, c.px)
+
+    # 11) MAGMA VENT (2 frames of 16x14 = 32x14) — basalt vent turret (frame1 = erupt)
+    c = Canvas(32, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "B": (78, 60, 62),      # basalt
+        "b": (50, 38, 44),      # basalt shade
+        "d": (34, 26, 32),      # dark base
+        "O": (255, 140, 40),    # magma
+        "o": (220, 80, 30),     # magma shade
+        "R": (255, 220, 120),   # hot core
+        "W": (255, 255, 240),   # white-hot
+        "C": (140, 150, 170),   # steel vents
+    }
+    f0 = [
+        "................",
+        "....KKKKKKKK....",
+        "...KBBBBBBBBK...",
+        "..KBBBooooBBBK..",
+        "..KBBoORROoBBK..",
+        "..KBBBooooBBBK..",
+        "..KBBBBBBBBBBK..",
+        ".KBbBBBBBBBBbBK.",
+        "..KBCCBBBBCCBK..",
+        "..KddddddddddK..",
+        ".KddKKKKKKKKddK.",
+        ".KdK.KKKKKK.KdK.",
+        ".KKK..KKKK..KKK.",
+        "................",
+    ]
+    f1 = [
+        ".....OORROO.....",
+        "....KKKKKKKK....",
+        "...KBBBBBBBBK...",
+        "..KBBRRRRRRBBK..",
+        "..KBRRWWWWRRBK..",
+        "..KBBRRRRRRBBK..",
+        "..KBBBBBBBBBBK..",
+        ".KBbBBBBBBBBbBK.",
+        "..KBCCBBBBCCBK..",
+        "..KddddddddddK..",
+        ".KddKKKKKKKKddK.",
+        ".KdK.KKKKKK.KdK.",
+        ".KKK..KKKK..KKK.",
+        "................",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 16, 14, "enemy_vent")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_vent.bmp"), 32, 14, c.px)
+
+    # 12) MAGMA HOPPER (2 frames of 14x14 = 28x14) — basalt lava-core jumper
+    c = Canvas(28, 14, None)
+    cmap = {
+        ".": None,
+        "K": (16, 18, 28),
+        "D": (66, 52, 58),      # basalt shell
+        "d": (42, 34, 40),      # basalt shade
+        "O": (255, 140, 40),    # lava
+        "R": (255, 225, 130),   # hot core
+        "G": (255, 180, 70),    # visor
+        "C": (150, 160, 178),   # steel spring
+    }
+    f0 = [
+        "..............",
+        "..............",
+        "...KKKKKKKK...",
+        "..KDDDDDDDDK..",
+        ".KDDOOOOOODDK.",
+        ".KDOOGRGGOODK.",
+        ".KDDOOOOOODDK.",
+        ".KddddddddddK.",
+        "..KddddddddK..",
+        "...KCCKKCCK...",
+        "..KCCK..KCCK..",
+        ".K.KCCCCK.K...",
+        ".KKK....KKK...",
+        "..............",
+    ]
+    f1 = [
+        "...KKKKKKKK...",
+        "..KDDDDDDDDK..",
+        ".KDDOOOOOODDK.",
+        ".KDOOGRGGOODK.",
+        ".KDDOOOOOODDK.",
+        ".KddddddddddK.",
+        "..KddddddddK..",
+        "...KCCKKCCK...",
+        "..KCC....CCK..",
+        "..KC......CK..",
+        ".KCC......CCK.",
+        ".KKK......KKK.",
+        "..............",
+        "..............",
+    ]
+    stamp_frames(c, [f0, f1], cmap, 14, 14, "enemy_maghop")
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_maghop.bmp"), 28, 14, c.px)
+
+
+def generate_theme_bosses():
+    """4 themed cyborg bosses (2 frames of 28x24 = 56x24 each).
+
+    Every boss is an enlarged, cyborg-ified normal enemy of its world:
+    - boss_tank  (city S4):      giant purple Auto-Turret on treads
+    - boss_grove (forest S6):    elder bark-walker mech, steel plated
+    - boss_magma (volcano S8):   obsidian cinder colossus w/ hydraulics
+    - boss_frost (ice S10):      glacier flurry mech on steel endoskeleton
+    All keep rogue-security-robot DNA: steel, rivets, glowing cores (nod to world 1).
+    """
+    def _rivets(x0, x1, y, col):
+        for rx in range(x0, x1 + 1, 4):
+            c.set(ox + rx, y, col)
+
+    # -------------------------------------------------- BOSS: SIEGE TITAN
+    # Giant purple tank-turret (the classic Auto-Turret cyborg-ified & enlarged)
+    c = Canvas(56, 24, None)
+    for fi in range(2):
+        ox = fi * 28
+        outline = (16, 18, 28)
+        purple = (118, 78, 168)
+        purple_hi = (158, 120, 210)
+        purple_lo = (72, 46, 112)
+        steel = (136, 150, 174)
+        steel_hi = (210, 220, 238)
+        dark = (48, 52, 70)
+        # Track chassis
+        c.rect(ox + 2, 17, 24, 6, dark)
+        c.hline(ox + 2, 17, 24, outline)
+        c.hline(ox + 2, 22, 24, outline)
+        for wx in (4, 10, 16, 22):
+            c.circle(ox + wx, 20, 2.4, (96, 106, 130))
+            c.circle(ox + wx, 20, 1.1, (30, 34, 48))
+        # Hull armor
+        c.rect(ox + 5, 9, 19, 8, purple)
+        c.hline(ox + 5, 9, 19, purple_hi)
+        c.rect(ox + 5, 15, 19, 2, purple_lo)
+        c.hline(ox + 4, 8, 21, outline)
+        _rivets(7, 21, 11, steel_hi)
+        # Turret ring + dome
+        c.rect(ox + 9, 4, 12, 6, purple)
+        c.hline(ox + 9, 4, 12, purple_hi)
+        c.rect(ox + 9, 9, 12, 1, purple_lo)
+        c.hline(ox + 8, 3, 14, outline)
+        # Heavy cannon barrel (left-facing; sprite mirrors with facing)
+        c.rect(ox + 0, 10, 10, 4, steel)
+        c.hline(ox + 0, 10, 10, steel_hi)
+        c.rect(ox + 0, 13, 10, 1, (88, 98, 120))
+        c.rect(ox + 8, 9, 3, 6, purple_lo)   # mantlet
+        # Cyan sensor eye (world-1 rogue robot nod) / gold telegraph when charging
+        eye = (255, 210, 62) if fi == 1 else (52, 240, 255)
+        c.rect(ox + 12, 5, 5, 3, (24, 28, 48))
+        c.rect(ox + 13, 6, 3, 1, eye)
+        # Muzzle glow frame1
+        if fi == 1:
+            c.rect(ox + 0, 11, 2, 2, (255, 252, 220))
+        # Reactor core port on hull
+        core = (52, 232, 255) if fi == 0 else (255, 196, 56)
+        c.rect(ox + 18, 11, 4, 4, (24, 28, 48))
+        c.rect(ox + 19, 12, 2, 2, core)
+        # Rear exhaust
+        c.rect(ox + 24, 11, 4, 3, steel)
+        c.set(ox + 26, 12, (255, 170, 60) if fi == 1 else (90, 100, 125))
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_boss_tank.bmp"), 56, 24, c.px)
+
+    # ------------------------------------------------- BOSS: GROVE WARDEN
+    # Elder bark-walker: mossy canopy over a plated steel trunk, glowing core
+    c = Canvas(56, 24, None)
+    for fi in range(2):
+        ox = fi * 28
+        outline = (16, 18, 28)
+        bark = (142, 98, 58)
+        bark_lo = (98, 64, 38)
+        moss = (70, 150, 60)
+        moss_hi = (120, 210, 96)
+        steel = (140, 152, 170)
+        steel_hi = (210, 222, 238)
+        # Canopy crown (nature) with steel spine tips (cyborg nod)
+        c.rect(ox + 4, 2, 20, 4, moss)
+        c.hline(ox + 4, 2, 20, moss_hi)
+        c.rect(ox + 6, 0, 16, 2, moss)
+        for sx in (7, 13, 19):
+            c.vline(ox + sx, 0, 2, steel_hi)   # metal thorn spines
+        c.hline(ox + 3, 6, 22, outline)
+        # Trunk torso: bark plates over steel endoskeleton
+        c.rect(ox + 6, 7, 16, 12, bark)
+        c.vline(ox + 6, 7, 12, bark_lo)
+        c.vline(ox + 21, 7, 12, bark_lo)
+        c.hline(ox + 6, 7, 16, (196, 150, 96))
+        # Steel banding riveted across the trunk
+        c.hline(ox + 6, 11, 16, steel)
+        c.hline(ox + 6, 16, 16, steel)
+        for rx in (8, 12, 16, 20):
+            c.set(ox + rx, 11, steel_hi)
+            c.set(ox + rx, 16, steel_hi)
+        # Glowing green reactor heart
+        c.rect(ox + 11, 12, 6, 4, (24, 28, 48))
+        heart = (255, 245, 130) if fi == 1 else (120, 240, 100)
+        c.rect(ox + 12, 13, 4, 2, heart)
+        # Cyber visor slit (world-1 nod)
+        eye = (255, 245, 130) if fi == 1 else (52, 240, 255)
+        c.rect(ox + 8, 8, 5, 2, (24, 28, 48))
+        c.rect(ox + 9, 8, 3, 1, eye)
+        # Mechanical root legs
+        for lx in (7, 13, 17):
+            c.rect(ox + lx, 19, 3, 4, steel)
+            c.hline(ox + lx, 19, 3, steel_hi)
+            c.rect(ox + lx, 22, 3, 1, (70, 78, 96))
+        c.hline(ox + 6, 23, 16, outline)
+        # Armored shoulder stubs with cyan status lamps
+        c.rect(ox + 2, 9, 4, 6, bark_lo)
+        c.rect(ox + 22, 9, 4, 6, bark_lo)
+        c.hline(ox + 2, 9, 4, steel)
+        c.hline(ox + 22, 9, 4, steel)
+        lamp = (255, 210, 62) if fi == 1 else (52, 240, 255)
+        c.set(ox + 3, 11, lamp)
+        c.set(ox + 24, 11, lamp)
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_boss_grove.bmp"), 56, 24, c.px)
+
+    # ------------------------------------------------ BOSS: OBSIDIAN MAW
+    # Giant cinder walker: obsidian plates, magma veins, hydraulic piston arms
+    c = Canvas(56, 24, None)
+    for fi in range(2):
+        ox = fi * 28
+        outline = (16, 18, 28)
+        rock = (54, 44, 52)
+        rock_lo = (34, 28, 36)
+        magma = (235, 120, 40)
+        magma_hi = (255, 200, 90)
+        steel = (140, 150, 170)
+        steel_hi = (214, 224, 240)
+        # Angular obsidian crown / horns
+        c.rect(ox + 7, 1, 14, 4, rock)
+        c.rect(ox + 5, 3, 4, 3, rock_lo)
+        c.rect(ox + 19, 3, 4, 3, rock_lo)
+        c.hline(ox + 7, 1, 14, (96, 80, 88))
+        c.hline(ox + 6, 0, 3, magma)      # molten horn tips
+        c.hline(ox + 19, 0, 3, magma)
+        # Massive torso
+        c.rect(ox + 5, 7, 18, 12, rock)
+        c.hline(ox + 5, 7, 18, (96, 80, 88))
+        c.vline(ox + 5, 7, 12, rock_lo)
+        c.vline(ox + 22, 7, 12, rock_lo)
+        # Glowing magma veins
+        c.vline(ox + 8, 9, 8, magma)
+        c.vline(ox + 19, 9, 8, magma)
+        c.hline(ox + 9, 13, 9, magma)
+        # Chest reactor maw
+        c.rect(ox + 11, 9, 6, 5, (24, 20, 26))
+        core = (255, 252, 220) if fi == 1 else (255, 150, 50)
+        c.rect(ox + 12, 10, 4, 3, core)
+        # Hydraulic piston arms (steel = cyborg DNA)
+        for ax, dirn in ((1, 1), (23, -1)):
+            c.rect(ox + ax, 10, 4, 5, steel)
+            c.hline(ox + ax, 10, 4, steel_hi)
+            c.rect(ox + ax + (0 if dirn > 0 else 0), 15, 4, 3, (88, 98, 120))
+        c.rect(ox + 0, 12, 3, 4, steel_hi)      # left fist
+        c.rect(ox + 25, 12, 3, 4, steel_hi)     # right fist
+        # Magenta-ish cyan sensor eyes (world-1 nod)
+        eye = (255, 210, 62) if fi == 1 else (52, 240, 255)
+        c.rect(ox + 8, 4, 4, 2, (24, 20, 26))
+        c.rect(ox + 16, 4, 4, 2, (24, 20, 26))
+        c.rect(ox + 9, 4, 2, 1, eye)
+        c.rect(ox + 17, 4, 2, 1, eye)
+        # Tread-feet slabs
+        c.rect(ox + 6, 19, 7, 4, rock_lo)
+        c.rect(ox + 15, 19, 7, 4, rock_lo)
+        c.hline(ox + 6, 22, 7, magma)
+        c.hline(ox + 15, 22, 7, magma)
+        c.hline(ox + 5, 23, 18, outline)
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_boss_magma.bmp"), 56, 24, c.px)
+
+    # -------------------------------------------------- BOSS: CRYO TITAN
+    # Glacier flurry mech: ice armor plates over a steel endoskeleton, rotor fins
+    c = Canvas(56, 24, None)
+    for fi in range(2):
+        ox = fi * 28
+        outline = (16, 18, 28)
+        ice = (200, 240, 255)
+        ice_lo = (120, 190, 235)
+        ice_dk = (60, 120, 180)
+        steel = (150, 165, 185)
+        steel_hi = (224, 232, 244)
+        # Rotor fins on top (flurry-drone heritage)
+        rotor = (235, 248, 255) if fi == 0 else (190, 230, 255)
+        c.hline(ox + 1, 1, 26, rotor)
+        c.hline(ox + 4, 2, 20, rotor)
+        c.rect(ox + 12, 2, 4, 3, steel)
+        # Ice-crystal crown
+        c.rect(ox + 7, 3, 14, 3, ice)
+        c.hline(ox + 7, 3, 14, (245, 253, 255))
+        for cxp in (8, 13, 18):
+            c.vline(ox + cxp, 1, 2, (250, 254, 255))
+        # Steel endoskeleton torso (visible cyborg plating)
+        c.rect(ox + 6, 6, 16, 13, steel)
+        c.hline(ox + 6, 6, 16, steel_hi)
+        c.vline(ox + 6, 6, 13, (98, 110, 130))
+        c.vline(ox + 21, 6, 13, (98, 110, 130))
+        # Layered ice armor plates
+        c.rect(ox + 7, 7, 14, 4, ice)
+        c.hline(ox + 7, 7, 14, (245, 253, 255))
+        c.rect(ox + 8, 15, 12, 3, ice_lo)
+        c.hline(ox + 8, 15, 12, ice)
+        # Rivets
+        for rx in (9, 13, 17):
+            c.set(ox + rx, 10, steel_hi)
+            c.set(ox + rx, 17, steel_hi)
+        # Glowing cryo core
+        c.rect(ox + 11, 11, 6, 4, (24, 28, 48))
+        core = (255, 255, 255) if fi == 1 else (110, 235, 255)
+        c.rect(ox + 12, 12, 4, 2, core)
+        # Cyan visor (world-1 rogue robot nod)
+        eye = (255, 245, 160) if fi == 1 else (52, 240, 255)
+        c.rect(ox + 8, 4, 5, 2, (24, 28, 48))
+        c.rect(ox + 9, 4, 3, 1, eye)
+        # Piston legs w/ ice boot spurs
+        for lx in (8, 15):
+            c.rect(ox + lx, 19, 4, 4, steel)
+            c.hline(ox + lx, 19, 4, steel_hi)
+            c.rect(ox + lx, 22, 4, 1, ice_dk)
+        c.hline(ox + 6, 23, 16, outline)
+        # Shoulder icicle cannons
+        c.rect(ox + 2, 8, 4, 6, ice_lo)
+        c.rect(ox + 22, 8, 4, 6, ice_lo)
+        c.hline(ox + 2, 8, 4, ice)
+        c.hline(ox + 22, 8, 4, ice)
+        c.rect(ox + 0, 10, 3, 2, steel_hi)
+        c.rect(ox + 25, 10, 3, 2, steel_hi)
+        muzzle = (255, 252, 220) if fi == 1 else (110, 235, 255)
+        c.set(ox + 0, 11, muzzle)
+        c.set(ox + 26, 11, muzzle)
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "enemy_boss_frost.bmp"), 56, 24, c.px)
+
+
 def generate_pickups():
     # 1) Shield Med-Cell (10x10) — emerald/white energy shield repair cell
     c = Canvas(10, 10, None)
@@ -1214,6 +2032,8 @@ def main():
     generate_player()
     generate_guns()
     generate_enemies()
+    generate_theme_enemies()
+    generate_theme_bosses()
     generate_pickups()
     generate_forest_and_p2_assets()
     generate_launcher_icon()

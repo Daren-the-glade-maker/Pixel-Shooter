@@ -583,12 +583,179 @@ class Player:
         self.gun_sprite.opacity = op
 
 
+# ---------------------------------------------------------------------------
+# Theme -> enemy set. Each environment/world field its own robotic roster
+# (different sprites AND different attacks), while the city keeps the classic
+# four foes the game shipped with:
+#   CITY   : scout / drone / turret / hopper
+#   FOREST : bark  / spore  / thorn  / vine      (tree & nature themed)
+#   ICE    : frost / flurry / icicle / snowhop   (snow & cryo themed)
+#   LAVA   : cinder/ ember  / vent  / maghop     (volcano & magma themed)
+# Each set maps onto the same four combat archetypes (walker / flyer /
+# turret / hopper) so level layouts stay balanced, but every kind has its own
+# stats, bullet patterns and colors.
+# ---------------------------------------------------------------------------
+WALKER_KINDS = ("scout", "bark", "frost", "cinder")
+FLYER_KINDS = ("drone", "spore", "flurry", "ember")
+TURRET_KINDS = ("turret", "thorn", "icicle", "vent")
+HOPPER_KINDS = ("hopper", "vine", "snowhop", "maghop")
+
+# All boss kinds. Every boss is an enlarged, cyborg-ified normal enemy:
+#   boss       (city S3)    Sky Sentinel  - classic hover mech
+#   boss_tank  (city S4)    Siege Titan   - giant purple Auto-Turret on treads
+#   boss_grove (forest S6)  Grove Warden  - elder bark-walker mech
+#   boss_magma (volcano S8) Obsidian Maw  - giant cinder walker w/ pistons
+#   boss_frost (ice S10)    Cryo Titan    - glacier flurry mech
+BOSS_KINDS = ("boss", "boss_tank", "boss_grove", "boss_magma", "boss_frost")
+# Bosses that fight grounded: they spawn standing on the rooftop instead of
+# hovering above it (used by level & endless spawn placement).
+GROUND_BOSS_KINDS = ("boss_tank", "boss_magma")
+# Sine-sweep bosses share the classic Sky-Sentinel swoop + charged aimed fan;
+# per-boss params (speed/spread/color/cadence) give each its own attack feel.
+# boss_tank uses yamp=0, so it slides along the rooftop like a siege engine.
+SINE_BOSS_KINDS = ("boss", "boss_tank", "boss_grove", "boss_frost")
+
+# Strictly bloodless projectile colors per theme
+COL_ENEMY_THORN = Color(0.35, 0.95, 0.38)    # seed/thorn green
+COL_ENEMY_ICE = Color(0.62, 0.93, 1.0)       # frost pale-cyan
+COL_ENEMY_MAGMA = Color(1.0, 0.45, 0.12)     # magma orange
+
+# Attack params:
+#   walkers/flyers : n aimed/horizontal bolts, vspread/spread in rads or px,
+#                    interval = seconds between volleys
+#   turrets        : charge wind-up then a volley at fixed vy offsets
+#   hoppers        : pellet(s) fired the instant the hop begins
+#   hover bosses   : sine swoop + charge -> aimed fan (chg/int per phase)
 ENEMY_STATS = {
-    "scout": {"hp": 30, "w": 12, "h": 13, "points": 100, "bar_w": 14},
-    "drone": {"hp": 24, "w": 12, "h": 11, "points": 120, "bar_w": 14},
-    "turret": {"hp": 55, "w": 14, "h": 13, "points": 160, "bar_w": 16},
-    "hopper": {"hp": 36, "w": 12, "h": 13, "points": 140, "bar_w": 14},
-    "boss": {"hp": 180, "w": 26, "h": 22, "points": 1000, "bar_w": 26},
+    # ---------------------------------------------------------- CITY (classic)
+    "scout": {
+        "hp": 30, "w": 12, "h": 13, "points": 100, "bar_w": 14,
+        "n": 1, "vspread": 0.0, "speed": 92, "bw": 4, "bh": 3,
+        "interval": 1.45, "color": COL_ENEMY_BOLT, "spark": COL_SPARK_GOLD,
+    },
+    "drone": {
+        "hp": 24, "w": 12, "h": 11, "points": 120, "bar_w": 14,
+        "n": 1, "spread": 0.0, "speed": 86, "bw": 4, "bh": 4,
+        "interval": 1.85, "color": COL_ENEMY_DRONE_BOLT, "spark": COL_SPARK_CYAN,
+    },
+    "turret": {
+        "hp": 55, "w": 14, "h": 13, "points": 160, "bar_w": 16,
+        "charge": 0.50, "interval": 1.75, "offsets": (0.0, -14.0),
+        "speed": 108, "bw": 5, "bh": 3,
+        "color": COL_ENEMY_BOLT, "spark": COL_SPARK_GOLD,
+    },
+    "hopper": {
+        "hp": 36, "w": 12, "h": 13, "points": 140, "bar_w": 14,
+        "n": 0, "vspread": 0.0, "speed": 0.0, "bw": 0, "bh": 0,
+        "interval": 0.95, "color": COL_ENEMY_BOLT, "spark": COL_SPARK_GOLD,
+    },
+    # ---------------------------------------------------------- FOREST (nature)
+    "bark": {   # Bark Walker: twin thorn bolts while patrolling
+        "hp": 32, "w": 12, "h": 13, "points": 110, "bar_w": 14,
+        "n": 2, "vspread": 16.0, "speed": 86, "bw": 4, "bh": 3,
+        "interval": 1.60, "color": COL_ENEMY_THORN, "spark": COL_SPARK_GOLD,
+    },
+    "spore": {  # Spore Drone: slow double aimed spore glob
+        "hp": 26, "w": 12, "h": 11, "points": 130, "bar_w": 14,
+        "n": 2, "spread": 0.14, "speed": 78, "bw": 4, "bh": 4,
+        "interval": 2.00, "color": COL_ENEMY_THORN, "spark": COL_SPARK_CYAN,
+    },
+    "thorn": {  # Thorn Turret: charging 3-way seed fan
+        "hp": 50, "w": 14, "h": 13, "points": 170, "bar_w": 16,
+        "charge": 0.55, "interval": 1.90, "offsets": (0.0, -16.0, 16.0),
+        "speed": 96, "bw": 4, "bh": 3,
+        "color": COL_ENEMY_THORN, "spark": COL_SPARK_GOLD,
+    },
+    "vine": {   # Vine Hopper: fires twin seed pellets as it leaps
+        "hp": 34, "w": 12, "h": 13, "points": 150, "bar_w": 14,
+        "n": 2, "vspread": 14.0, "speed": 88, "bw": 4, "bh": 3,
+        "interval": 1.05, "color": COL_ENEMY_THORN, "spark": COL_SPARK_CYAN,
+    },
+    # ------------------------------------------------------------- ICE (cryo)
+    "frost": {  # Frost Walker: tight twin ice shards, quicker trigger
+        "hp": 34, "w": 12, "h": 13, "points": 110, "bar_w": 14,
+        "n": 2, "vspread": 20.0, "speed": 96, "bw": 4, "bh": 3,
+        "interval": 1.35, "color": COL_ENEMY_ICE, "spark": COL_SPARK_CYAN,
+    },
+    "flurry": { # Flurry Drone: 3-way aimed frost fan
+        "hp": 24, "w": 12, "h": 11, "points": 130, "bar_w": 14,
+        "n": 3, "spread": 0.16, "speed": 84, "bw": 4, "bh": 4,
+        "interval": 1.70, "color": COL_ENEMY_ICE, "spark": COL_SPARK_CYAN,
+    },
+    "icicle": { # Icicle Turret: fast-charge 3-way icicle volley
+        "hp": 58, "w": 14, "h": 13, "points": 170, "bar_w": 16,
+        "charge": 0.45, "interval": 1.70, "offsets": (0.0, -14.0, 14.0),
+        "speed": 104, "bw": 4, "bh": 3,
+        "color": COL_ENEMY_ICE, "spark": COL_SPARK_CYAN,
+    },
+    "snowhop": {  # Snow Hopper: 3-way frost fan on takeoff
+        "hp": 38, "w": 12, "h": 13, "points": 150, "bar_w": 14,
+        "n": 3, "vspread": 13.0, "speed": 84, "bw": 4, "bh": 3,
+        "interval": 1.15, "color": COL_ENEMY_ICE, "spark": COL_SPARK_CYAN,
+    },
+    # ------------------------------------------------------- LAVA (volcanic)
+    "cinder": { # Cinder Walker: fast single magma bolt
+        "hp": 36, "w": 12, "h": 13, "points": 120, "bar_w": 14,
+        "n": 1, "vspread": 0.0, "speed": 104, "bw": 4, "bh": 3,
+        "interval": 1.15, "color": COL_ENEMY_MAGMA, "spark": COL_SPARK_GOLD,
+    },
+    "ember": {  # Ember Drone: quicker aimed ember glob
+        "hp": 22, "w": 12, "h": 11, "points": 140, "bar_w": 14,
+        "n": 1, "spread": 0.0, "speed": 96, "bw": 4, "bh": 4,
+        "interval": 1.40, "color": COL_ENEMY_MAGMA, "spark": COL_SPARK_GOLD,
+    },
+    "vent": {   # Magma Vent: long charge, wide 3-way eruption
+        "hp": 54, "w": 14, "h": 13, "points": 180, "bar_w": 16,
+        "charge": 0.65, "interval": 2.10, "offsets": (0.0, -22.0, 22.0),
+        "speed": 88, "bw": 5, "bh": 4,
+        "color": COL_ENEMY_MAGMA, "spark": COL_SPARK_GOLD,
+    },
+    "maghop": { # Magma Hopper: single hot pellet on takeoff
+        "hp": 40, "w": 12, "h": 13, "points": 160, "bar_w": 14,
+        "n": 1, "vspread": 0.0, "speed": 96, "bw": 4, "bh": 3,
+        "interval": 1.25, "color": COL_ENEMY_MAGMA, "spark": COL_SPARK_GOLD,
+    },
+    # ---------------------------------------------------------------- BOSSES
+    # Sky Sentinel (S3): classic hover mech, 180 HP, aimed 3-way fan.
+    "boss": {
+        "hp": 180, "w": 26, "h": 22, "points": 1000, "bar_w": 26,
+        "xspeed": 1.15, "xspeed2": 1.6, "yspeed": 2.3, "yamp": 8.0,
+        "n": 3, "spread": 0.56, "speed": 96, "bw": 5, "bh": 5,
+        "chg1": 0.55, "chg2": 0.38, "int1": 1.45, "int2": 1.05, "anim": 5.0,
+        "color": COL_BOSS_BOLT, "spark": COL_SPARK_PURPLE,
+    },
+    # Siege Titan (S4): the purple tank/turret enemy cyborg-ified & enlarged.
+    # Ground-heavy: slides the arena and lobs a charged 3-way heavy volley.
+    "boss_tank": {
+        "hp": 180, "w": 26, "h": 22, "points": 1000, "bar_w": 26,
+        "xspeed": 0.6, "xspeed2": 0.9, "yspeed": 0.0, "yamp": 0.0,
+        "n": 3, "spread": 0.40, "speed": 104, "bw": 5, "bh": 4,
+        "chg1": 0.50, "chg2": 0.35, "int1": 1.55, "int2": 1.15, "anim": 4.0,
+        "color": COL_BOSS_BOLT, "spark": COL_SPARK_PURPLE,
+    },
+    # Grove Warden (S6): elder bark-walker mech, wide green seed fan.
+    "boss_grove": {
+        "hp": 165, "w": 26, "h": 22, "points": 1000, "bar_w": 26,
+        "xspeed": 1.0, "xspeed2": 1.35, "yspeed": 2.7, "yamp": 7.0,
+        "n": 3, "spread": 0.72, "speed": 92, "bw": 5, "bh": 5,
+        "chg1": 0.45, "chg2": 0.30, "int1": 1.50, "int2": 1.00, "anim": 8.0,
+        "color": COL_ENEMY_THORN, "spark": COL_SPARK_GOLD,
+    },
+    # Obsidian Maw (S8): giant cinder walker — grounded hop + landing burst.
+    "boss_magma": {
+        "hp": 175, "w": 26, "h": 22, "points": 1000, "bar_w": 26,
+        "interval": 1.75, "interval2": 1.35, "hop": 48.0, "hop2": 58.0,
+        "n": 4, "speed": 96, "bw": 5, "bh": 4,
+        "color": COL_ENEMY_MAGMA, "spark": COL_SPARK_GOLD,
+    },
+    # Cryo Titan (S10): glacier flurry mech — tight fast ice fan.
+    "boss_frost": {
+        "hp": 170, "w": 26, "h": 22, "points": 1000, "bar_w": 26,
+        "xspeed": 0.9, "xspeed2": 1.25, "yspeed": 3.2, "yamp": 6.0,
+        "n": 3, "spread": 0.32, "speed": 110, "bw": 5, "bh": 4,
+        "chg1": 0.42, "chg2": 0.28, "int1": 1.30, "int2": 0.90, "anim": 7.0,
+        "color": COL_ENEMY_ICE, "spark": COL_SPARK_CYAN,
+    },
 }
 
 
@@ -654,7 +821,7 @@ class EnemySlot:
         self.x = float(x)
         self.y = float(y)
         self.base_y = float(y)
-        self.vx = -22.0 if kind == "scout" else 0.0
+        self.vx = -22.0 if kind in WALKER_KINDS else 0.0
         self.vy = 0.0
         self.min_x = float(min_x)
         self.max_x = float(max_x)
@@ -698,7 +865,7 @@ class EnemySlot:
         if self.hp <= 0:
             self.hp = 0
             ex, ey = self.x, self.y
-            big = self.kind == "boss"
+            big = self.kind in BOSS_KINDS
             pts = self.points
             self.hide()
             fx.spawn_explosion(ex, ey, big=big)
@@ -739,19 +906,26 @@ class EnemySlot:
         dy = player.y - self.y
         in_range = abs(dx) < 94.0
 
-        if self.kind == "scout":
+        if self.kind in WALKER_KINDS:
+            # Ground patrol bot: keep mid distance & fire themed bolts
+            # (scout = single amber bolt; bark/frost = twin; cinder = fast single)
             self.sprite.frame_current_x = int(self.anim_timer * 6.0) & 1
             self.fire_timer -= dt
             if in_range:
                 self.facing = -1 if dx < 0.0 else 1
                 if self.fire_timer <= 0.0:
-                    bullets.spawn(
-                        self.x + self.facing * 7.0, self.y - 1.0,
-                        self.facing * 92.0, 0.0,
-                        4, 3, COL_ENEMY_BOLT, 1, 1.2,
-                        False, False, COL_SPARK_GOLD,
-                    )
-                    self.fire_timer = 1.45
+                    atk = ENEMY_STATS[self.kind]
+                    n = atk["n"]
+                    vsp = atk["vspread"]
+                    for i in range(n):
+                        vy = (i - (n - 1) * 0.5) * vsp
+                        bullets.spawn(
+                            self.x + self.facing * 7.0, self.y - 1.0,
+                            self.facing * atk["speed"], vy,
+                            atk["bw"], atk["bh"], atk["color"], 1, 1.2,
+                            False, False, atk["spark"],
+                        )
+                    self.fire_timer = atk["interval"]
                 elif abs(dx) > 42.0:
                     self.x += self.facing * 26.0 * dt
                 elif abs(dx) < 22.0:
@@ -770,7 +944,10 @@ class EnemySlot:
                     self.vx = -abs(self.vx)
                 self.facing = -1 if self.vx < 0.0 else 1
 
-        elif self.kind == "drone":
+        elif self.kind in FLYER_KINDS:
+            # Sinusoidal hover flyer firing aimed shots
+            # (drone = single cyan; spore = double green; flurry = 3-way ice;
+            #  ember = fast single magma)
             self.sprite.frame_current_x = int(self.anim_timer * 14.0) & 1
             self.y = self.base_y + math.sin(self.ai_timer * 3.4) * 6.0
             if in_range:
@@ -780,44 +957,53 @@ class EnemySlot:
                     self.x = max(self.min_x, min(self.max_x, self.x))
                 self.fire_timer -= dt
                 if self.fire_timer <= 0.0:
-                    dist = max(1.0, math.sqrt(dx * dx + dy * dy))
-                    spd = 86.0
-                    bullets.spawn(
-                        self.x, self.y + 3.0,
-                        (dx / dist) * spd, (dy / dist) * spd,
-                        4, 4, COL_ENEMY_DRONE_BOLT, 1, 1.4,
-                        False, False, COL_SPARK_CYAN,
-                    )
-                    self.fire_timer = 1.85
+                    atk = ENEMY_STATS[self.kind]
+                    n = atk["n"]
+                    sp = atk["spread"]
+                    base_ang = math.atan2(dy, dx)
+                    for i in range(n):
+                        a = base_ang + ((i - (n - 1) * 0.5) * sp if n > 1 else 0.0)
+                        bullets.spawn(
+                            self.x, self.y + 3.0,
+                            math.cos(a) * atk["speed"], math.sin(a) * atk["speed"],
+                            atk["bw"], atk["bh"], atk["color"], 1, 1.4,
+                            False, False, atk["spark"],
+                        )
+                    self.fire_timer = atk["interval"]
             else:
                 self.x = (self.min_x + self.max_x) * 0.5 + math.sin(self.ai_timer * 1.1) * ((self.max_x - self.min_x) * 0.45)
 
-        elif self.kind == "turret":
+        elif self.kind in TURRET_KINDS:
+            # Rooted emplacement: telegraph (frame 1) then a themed volley
+            # (turret = twin; thorn/icicle = 3-way; vent = wide magma spray)
             self.facing = -1 if dx < 0.0 else 1
             if in_range:
                 if self.charge_timer > 0.0:
                     self.charge_timer -= dt
                     self.sprite.frame_current_x = 1
                     if self.charge_timer <= 0.0:
-                        for offset in (0.0, -14.0):
+                        atk = ENEMY_STATS[self.kind]
+                        for offset in atk["offsets"]:
                             bullets.spawn(
                                 self.x + self.facing * 8.0, self.y - 2.0,
-                                self.facing * 108.0, offset,
-                                5, 3, COL_ENEMY_BOLT, 1, 1.25,
-                                False, False, COL_SPARK_GOLD,
+                                self.facing * atk["speed"], offset,
+                                atk["bw"], atk["bh"], atk["color"], 1, 1.25,
+                                False, False, atk["spark"],
                             )
-                        self.fire_timer = 1.75
+                        self.fire_timer = atk["interval"]
                         self.sprite.frame_current_x = 0
                 else:
                     self.sprite.frame_current_x = 0
                     self.fire_timer -= dt
                     if self.fire_timer <= 0.0:
-                        self.charge_timer = 0.50
+                        self.charge_timer = ENEMY_STATS[self.kind]["charge"]
             else:
                 self.charge_timer = 0.0
                 self.sprite.frame_current_x = 0
 
-        elif self.kind == "hopper":
+        elif self.kind in HOPPER_KINDS:
+            # Spring-legged jumper. The classic city hopper is a pure contact
+            # hazard (n == 0); themed hoppers spit pellets as they leap.
             if self.vy == 0.0 and abs(self.y - self.base_y) < 0.5:
                 self.sprite.frame_current_x = 0
                 self.fire_timer -= dt
@@ -825,8 +1011,20 @@ class EnemySlot:
                     self.facing = -1 if dx < 0.0 else 1
                     self.vx = self.facing * 46.0
                     self.vy = -142.0
-                    self.fire_timer = 0.95
                     fx.spawn_dust(self.x, self.y + 6.5)
+                    atk = ENEMY_STATS[self.kind]
+                    self.fire_timer = atk["interval"]
+                    n = atk["n"]
+                    if n > 0:
+                        vsp = atk["vspread"]
+                        for i in range(n):
+                            vy = (i - (n - 1) * 0.5) * vsp
+                            bullets.spawn(
+                                self.x, self.y - 2.0,
+                                self.facing * atk["speed"], vy,
+                                atk["bw"], atk["bh"], atk["color"], 1, 1.2,
+                                False, False, atk["spark"],
+                            )
             else:
                 self.sprite.frame_current_x = 1
                 self.vy += 380.0 * dt
@@ -844,13 +1042,20 @@ class EnemySlot:
                     self.vx = 0.0
                     fx.spawn_dust(self.x, self.y + 6.5)
 
-        elif self.kind == "boss":
+        elif self.kind in SINE_BOSS_KINDS:
+            # Sky Sentinel-style bosses: sine sweep + telegraphed aimed fan.
+            # Each boss's params (arc, spread, color, charge & cadence) give it
+            # its own attack signature; boss_tank (yamp 0) slides on the roof.
+            atk = ENEMY_STATS[self.kind]
             phase2 = self.hp <= (self.max_hp >> 1)
             mid_x = (self.min_x + self.max_x) * 0.5
             span_x = (self.max_x - self.min_x) * 0.45
-            spd = 1.6 if phase2 else 1.15
+            spd = atk["xspeed2"] if phase2 else atk["xspeed"]
             self.x = mid_x + math.sin(self.ai_timer * spd) * span_x
-            self.y = self.base_y + math.sin(self.ai_timer * 2.3) * 8.0
+            if atk["yamp"] > 0.0:
+                self.y = self.base_y + math.sin(self.ai_timer * atk["yspeed"]) * atk["yamp"]
+            else:
+                self.y = self.base_y
             self.facing = -1 if dx < 0.0 else 1
             if abs(dx) < 130.0:
                 if self.charge_timer > 0.0:
@@ -858,21 +1063,66 @@ class EnemySlot:
                     self.sprite.frame_current_x = 1
                     if self.charge_timer <= 0.0:
                         base_ang = math.atan2(dy, dx)
-                        for spread_a in (-0.28, 0.0, 0.28):
-                            a = base_ang + spread_a
+                        n = atk["n"]
+                        sp = atk["spread"]
+                        for i in range(n):
+                            a = base_ang + ((i - (n - 1) * 0.5) * sp if n > 1 else 0.0)
                             bullets.spawn(
                                 self.x, self.y + 4.0,
-                                math.cos(a) * 96.0, math.sin(a) * 96.0,
-                                5, 5, COL_BOSS_BOLT, 1, 1.7,
-                                False, False, COL_SPARK_PURPLE,
+                                math.cos(a) * atk["speed"], math.sin(a) * atk["speed"],
+                                atk["bw"], atk["bh"], atk["color"], 1, 1.7,
+                                False, False, atk["spark"],
                             )
-                        self.fire_timer = 1.05 if phase2 else 1.45
+                        self.fire_timer = atk["int2"] if phase2 else atk["int1"]
                         self.sprite.frame_current_x = 0
                 else:
-                    self.sprite.frame_current_x = int(self.anim_timer * 5.0) & 1
+                    self.sprite.frame_current_x = int(self.anim_timer * atk["anim"]) & 1
                     self.fire_timer -= dt
                     if self.fire_timer <= 0.0:
-                        self.charge_timer = 0.38 if phase2 else 0.55
+                        self.charge_timer = atk["chg2"] if phase2 else atk["chg1"]
+
+        elif self.kind == "boss_magma":
+            # Obsidian Maw: grounded hopper-colossus. Leaps at the player and
+            # detonates a 4-way magma burst where it lands (phase 2 = faster).
+            atk = ENEMY_STATS[self.kind]
+            phase2 = self.hp <= (self.max_hp >> 1)
+            if self.vy == 0.0 and abs(self.y - self.base_y) < 0.5:
+                self.sprite.frame_current_x = 0
+                self.facing = -1 if dx < 0.0 else 1
+                self.fire_timer -= dt
+                if self.fire_timer <= 0.0 and abs(dx) < 150.0:
+                    self.vx = self.facing * (atk["hop2"] if phase2 else atk["hop"])
+                    self.vy = -150.0
+                    self.fire_timer = atk["interval2"] if phase2 else atk["interval"]
+                    fx.spawn_dust(self.x, self.y + 11.0)
+            else:
+                self.sprite.frame_current_x = 1
+                self.vy += 380.0 * dt
+                self.x += self.vx * dt
+                self.y += self.vy * dt
+                if self.x < self.min_x:
+                    self.x = self.min_x
+                    self.vx = abs(self.vx) * 0.5
+                elif self.x > self.max_x:
+                    self.x = self.max_x
+                    self.vx = -abs(self.vx) * 0.5
+                if self.y >= self.base_y:
+                    self.y = self.base_y
+                    self.vy = 0.0
+                    self.vx = 0.0
+                    fx.spawn_dust(self.x, self.y + 11.0)
+                    # Landing burst: toward / up-diagonals / straight up
+                    for vx_b, vy_b in (
+                        (self.facing * 96.0, -14.0),
+                        (self.facing * 74.0, -66.0),
+                        (-self.facing * 64.0, -66.0),
+                        (0.0, -96.0),
+                    ):
+                        bullets.spawn(
+                            self.x, self.y - 4.0, vx_b, vy_b,
+                            atk["bw"], atk["bh"], atk["color"], 1, 1.6,
+                            False, False, atk["spark"],
+                        )
 
         self._sync()
 
@@ -895,7 +1145,7 @@ class EnemyManager:
                 break
             slot = self.slots[i]
             slot.spawn(kind, x, y, min_x, max_x, self.textures[kind])
-            if kind == "boss":
+            if kind in BOSS_KINDS:
                 self.boss_slot = slot
 
     def alive_count(self):

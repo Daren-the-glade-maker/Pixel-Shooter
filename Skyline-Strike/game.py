@@ -138,12 +138,38 @@ class SkylineGame:
         }
         self.player_tex = TextureResource("assets/player.bmp", True)
         self.gun_textures = [TextureResource(w["tex"], True) for w in WEAPONS]
+        # Every theme fields its own enemy set (different sprites per world):
+        # city = classic four, forest = bark/spore/thorn/vine, ice =
+        # frost/flurry/icicle/snowhop, volcano = cinder/ember/vent/maghop.
+        # Each world's boss is an enlarged, cyborg-ified version of one of its
+        # normal enemies (the city keeps Sky Sentinel + the giant purple tank).
         self.enemy_textures = {
+            # City (classic)
             "scout": TextureResource("assets/enemy_scout.bmp", True),
             "drone": TextureResource("assets/enemy_drone.bmp", True),
             "turret": TextureResource("assets/enemy_turret.bmp", True),
             "hopper": TextureResource("assets/enemy_hopper.bmp", True),
+            # Forest (nature)
+            "bark": TextureResource("assets/enemy_bark.bmp", True),
+            "spore": TextureResource("assets/enemy_spore.bmp", True),
+            "thorn": TextureResource("assets/enemy_thorn.bmp", True),
+            "vine": TextureResource("assets/enemy_vine.bmp", True),
+            # Ice (snow/cryo)
+            "frost": TextureResource("assets/enemy_frost.bmp", True),
+            "flurry": TextureResource("assets/enemy_flurry.bmp", True),
+            "icicle": TextureResource("assets/enemy_icicle.bmp", True),
+            "snowhop": TextureResource("assets/enemy_snowhop.bmp", True),
+            # Volcano (lava/magma)
+            "cinder": TextureResource("assets/enemy_cinder.bmp", True),
+            "ember": TextureResource("assets/enemy_ember.bmp", True),
+            "vent": TextureResource("assets/enemy_vent.bmp", True),
+            "maghop": TextureResource("assets/enemy_maghop.bmp", True),
+            # Bosses (one per world, each a cyborg-ified enlarged enemy)
             "boss": TextureResource("assets/enemy_boss.bmp", True),
+            "boss_tank": TextureResource("assets/enemy_boss_tank.bmp", True),
+            "boss_grove": TextureResource("assets/enemy_boss_grove.bmp", True),
+            "boss_magma": TextureResource("assets/enemy_boss_magma.bmp", True),
+            "boss_frost": TextureResource("assets/enemy_boss_frost.bmp", True),
         }
         self.pickup_textures = {
             "med": TextureResource("assets/pickup_med.bmp", True),
@@ -516,9 +542,9 @@ class SkylineGame:
                 bhp = int(sec.get("boss_hp", 180))
                 self.enemies.boss_slot.hp = bhp
                 self.enemies.boss_slot.max_hp = bhp
-                self.boss_label.text = sec.get("boss_name", "SKY SENTINEL")
-            else:
-                self.boss_label.text = "SKY SENTINEL"
+            # Every world has its own boss (Sky Sentinel, Siege Titan, Grove
+            # Warden, Obsidian Maw, Cryo Titan); label the bar accordingly.
+            self.boss_label.text = sec.get("boss_name", "SKY SENTINEL")
 
         # Setup pickups
         self.pickups = []

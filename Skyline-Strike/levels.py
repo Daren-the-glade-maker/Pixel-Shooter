@@ -5,7 +5,13 @@
 # Each prop: (x_center, roof_y, kind)
 #   kind: "ac" (walkable elevated platform), "watertower", "neon", "antenna"
 # Each enemy: (kind, x, y, min_x, max_x)
-#   kind: "scout", "drone", "turret", "hopper", "boss"
+#   City kind:    "scout", "drone", "turret", "hopper"
+#   Forest kind:  "bark", "spore", "thorn", "vine"      (nature themed)
+#   Lava kind:    "cinder", "ember", "vent", "maghop"   (volcano themed)
+#   Ice kind:     "frost", "flurry", "icicle", "snowhop"(snow themed)
+#   Bosses:       "boss" (S3 Sky Sentinel), "boss_tank" (S4 Siege Titan),
+#                 "boss_grove" (S6 Grove Warden), "boss_magma" (S8 Obsidian
+#                 Maw), "boss_frost" (S10 Cryo Titan)
 # Each pickup: (kind, x, y)
 #   kind: "med" (+1 shield HP), "star" (+250 score & rapid overcharge)
 
@@ -136,6 +142,7 @@ SECTORS = [
         ],
         "beacon": (634, 32),
         "has_boss": True,
+        "boss_name": "SKY SENTINEL",
     },
     {
         "tag": "S4",
@@ -164,7 +171,9 @@ SECTORS = [
             ("turret", 296, 21, 296, 296),
             ("hopper", 410, 11, 386, 456),
             ("drone", 448, -14, 390, 470),
-            ("boss", 610, -4, 518, 646),
+            # Second boss: the purple tank/turret enemy cyborg-ified & enlarged.
+            # Ground heavyweight — spawns standing on the helipad roof (roof 30).
+            ("boss_tank", 610, 19, 518, 646),
         ],
         "pickups": [
             ("med", 154, 6),
@@ -174,6 +183,7 @@ SECTORS = [
         ],
         "beacon": (644, 30),
         "has_boss": True,
+        "boss_name": "SIEGE TITAN",
     },
     {
         "tag": "S5",
@@ -194,11 +204,11 @@ SECTORS = [
             (422, 22, "antenna"),
         ],
         "enemies": [
-            ("scout", 140, 13, 116, 194),
-            ("drone", 204, -10, 136, 232),
-            ("hopper", 280, 17, 246, 334),
-            ("turret", 418, 17, 418, 418),
-            ("scout", 548, 15, 514, 610),
+            ("bark", 140, 13, 116, 194),
+            ("spore", 204, -10, 136, 232),
+            ("vine", 280, 17, 246, 334),
+            ("thorn", 418, 17, 418, 418),
+            ("bark", 548, 15, 514, 610),
         ],
         "pickups": [
             ("med", 152, 6),
@@ -228,11 +238,11 @@ SECTORS = [
             (548, 30, "antenna"),
         ],
         "enemies": [
-            ("hopper", 142, 11, 114, 186),
-            ("drone", 202, -12, 130, 226),
-            ("turret", 294, 27, 294, 294),
-            ("scout", 408, 9, 380, 456),
-            ("boss", 610, -4, 518, 646),
+            ("vine", 142, 11, 114, 186),
+            ("spore", 202, -12, 130, 226),
+            ("thorn", 294, 27, 294, 294),
+            ("bark", 408, 9, 380, 456),
+            ("boss_grove", 610, -4, 518, 646),
         ],
         "pickups": [
             ("star", 148, 4),
@@ -241,6 +251,7 @@ SECTORS = [
         ],
         "beacon": (644, 30),
         "has_boss": True,
+        "boss_name": "GROVE WARDEN",
     },
     {
         "tag": "S7",
@@ -256,11 +267,11 @@ SECTORS = [
         ],
         "props": [(32, 34, "ac"), (152, 26, "antenna"), (284, 32, "ac"), (422, 24, "watertower")],
         "enemies": [
-            ("scout", 140, 13, 116, 194),
-            ("drone", 204, -10, 136, 232),
-            ("hopper", 280, 19, 246, 334),
-            ("turret", 418, 19, 418, 418),
-            ("scout", 548, 17, 514, 610),
+            ("cinder", 140, 13, 116, 194),
+            ("ember", 204, -10, 136, 232),
+            ("maghop", 280, 19, 246, 334),
+            ("vent", 418, 19, 418, 418),
+            ("cinder", 548, 17, 514, 610),
         ],
         "pickups": [("med", 152, 6), ("star", 284, 12), ("med", 548, 12)],
         "beacon": (632, 30),
@@ -280,14 +291,16 @@ SECTORS = [
         ],
         "props": [(40, 34, "ac"), (148, 24, "ac"), (276, 32, "antenna"), (414, 22, "ac")],
         "enemies": [
-            ("hopper", 142, 11, 114, 186),
-            ("drone", 202, -12, 130, 226),
-            ("turret", 294, 27, 294, 294),
-            ("boss", 610, -4, 518, 646),
+            ("maghop", 142, 11, 114, 186),
+            ("ember", 202, -12, 130, 226),
+            ("vent", 294, 27, 294, 294),
+            # Grounded lava boss: giant cinder walker, spawns on the roof (30).
+            ("boss_magma", 610, 19, 518, 646),
         ],
         "pickups": [("star", 148, 4), ("med", 276, 12), ("star", 414, 2)],
         "beacon": (644, 30),
         "has_boss": True,
+        "boss_name": "OBSIDIAN MAW",
     },
     {
         "tag": "S9",
@@ -303,10 +316,10 @@ SECTORS = [
         ],
         "props": [(32, 34, "ac"), (152, 26, "watertower"), (284, 30, "ac"), (422, 22, "antenna")],
         "enemies": [
-            ("scout", 140, 13, 116, 194),
-            ("drone", 204, -10, 136, 232),
-            ("hopper", 280, 17, 246, 334),
-            ("turret", 418, 17, 418, 418),
+            ("frost", 140, 13, 116, 194),
+            ("flurry", 204, -10, 136, 232),
+            ("snowhop", 280, 17, 246, 334),
+            ("icicle", 418, 17, 418, 418),
         ],
         "pickups": [("med", 152, 6), ("star", 284, 10), ("med", 548, 10)],
         "beacon": (628, 28),
@@ -326,39 +339,71 @@ SECTORS = [
         ],
         "props": [(40, 34, "ac"), (148, 24, "ac"), (276, 32, "watertower"), (414, 22, "ac")],
         "enemies": [
-            ("hopper", 142, 11, 114, 186),
-            ("drone", 202, -12, 130, 226),
-            ("turret", 294, 27, 294, 294),
-            ("boss", 610, -4, 518, 646),
+            ("snowhop", 142, 11, 114, 186),
+            ("flurry", 202, -12, 130, 226),
+            ("icicle", 294, 27, 294, 294),
+            ("boss_frost", 610, -4, 518, 646),
         ],
         "pickups": [("star", 148, 4), ("med", 276, 12), ("star", 414, 2)],
         "beacon": (644, 30),
         "has_boss": True,
+        "boss_name": "CRYO TITAN",
     },
 ]
 
 
+# (name, hp, boss_kind). Every endless boss is one of the game's themed boss
+# chassis, chosen to match the chunk's environment (theme = chunk_idx % 4):
+# city chunks field Sky Sentinel / Siege Titan, forest the Grove Warden,
+# volcano the Obsidian Maw and ice the Cryo Titan. HP keeps the original
+# 150..270 ladder (tests index b[0] / b[1]; b[2] selects the sprite/AI).
 ENDLESS_BOSSES = [
-    ("IRON HAWK", 150),
-    ("NEON VIPER", 165),
-    ("APEX CORE", 180),
-    ("STORM TITAN", 195),
-    ("CYBER WYRM", 210),
-    ("VOID REAPER", 220),
-    ("SOLAR FLARE", 230),
-    ("FROST BITE", 240),
-    ("PLASMA KING", 255),
-    ("OMEGA DRONE", 270),
+    ("IRON HAWK", 150, "boss"),
+    ("NEON VIPER", 165, "boss"),
+    ("APEX CORE", 180, "boss_tank"),
+    ("STORM TITAN", 195, "boss_tank"),
+    ("CYBER WYRM", 210, "boss_grove"),
+    ("VOID REAPER", 220, "boss_grove"),
+    ("SOLAR FLARE", 230, "boss_magma"),
+    ("FROST BITE", 240, "boss_frost"),
+    ("PLASMA KING", 255, "boss_magma"),
+    ("OMEGA DRONE", 270, "boss_frost"),
 ]
+
+# Per-theme enemy rosters for the endless generator. The city keeps the
+# classic four foes; every other world fields its own themed set (matching
+# the handcrafted sectors), so each chunk's enemies match its biome.
+THEME_ENEMY_SETS = {
+    0: ("scout", "drone", "turret", "hopper"),       # city
+    1: ("bark", "spore", "thorn", "vine"),           # forest
+    2: ("cinder", "ember", "vent", "maghop"),        # volcano/lava
+    3: ("frost", "flurry", "icicle", "snowhop"),     # ice/snow
+}
+# Flyers hover above the roof line; everyone else stands on it.
+FLYER_ENEMY_KINDS = ("drone", "spore", "flurry", "ember")
+# Ground bosses spawn standing on the rooftop instead of hovering.
+GROUND_SPAWN_KINDS = ("boss_tank", "boss_magma")
+# Which boss chassis each theme may field.
+THEME_BOSS_KINDS = {
+    0: ("boss", "boss_tank"),
+    1: ("boss_grove",),
+    2: ("boss_magma",),
+    3: ("boss_frost",),
+}
 
 
 def generate_endless_chunk(chunk_idx, seed):
     import random
     random.seed(seed)
     rng = random
-    has_boss = (rng.random() < 0.45) or ((chunk_idx > 0) and ((chunk_idx % 3) == 2))
-    boss_name, boss_hp = rng.choice(ENDLESS_BOSSES) if has_boss else ("", 0)
     theme = chunk_idx % 4
+    theme_enemies = THEME_ENEMY_SETS[theme]
+    has_boss = (rng.random() < 0.45) or ((chunk_idx > 0) and ((chunk_idx % 3) == 2))
+    if has_boss:
+        boss_pool = [b for b in ENDLESS_BOSSES if b[2] in THEME_BOSS_KINDS[theme]]
+        boss_name, boss_hp, boss_kind = rng.choice(boss_pool)
+    else:
+        boss_name, boss_hp, boss_kind = ("", 0, "boss")
     if theme == 1:
         sky = "assets/sky_forest.bmp"
         style = 3
@@ -389,17 +434,21 @@ def generate_endless_chunk(chunk_idx, seed):
             for e_i in range(n_enemies):
                 if len(enemies) >= 8:
                     break
-                kind = rng.choice(["scout", "drone", "hopper", "turret"])
+                kind = rng.choice(theme_enemies)
                 ex = x + 24 + int((w - 48) * (e_i + 0.5) / n_enemies)
-                ey = y - 13 if kind != "drone" else y - 34
+                ey = y - 34 if kind in FLYER_ENEMY_KINDS else y - 13
                 enemies.append((kind, ex, ey, x + 10, x + w - 10))
             if rng.random() < 0.55:
                 pickups.append((rng.choice(["med", "star"]), x + w // 2, y - 20))
         else:
             if has_boss:
-                enemies.append(("boss", x + w - 42, y - 34, x + 14, x + w - 14))
+                # Theme-matched boss chassis; grounded bosses stand on the roof.
+                boss_y = (y - 11) if boss_kind in GROUND_SPAWN_KINDS else (y - 34)
+                enemies.append((boss_kind, x + w - 42, boss_y, x + 14, x + w - 14))
             else:
-                enemies.append(("scout", x + w // 2, y - 13, x + 12, x + w - 12))
+                kind = rng.choice(theme_enemies)
+                ey = y - 34 if kind in FLYER_ENEMY_KINDS else y - 13
+                enemies.append((kind, x + w // 2, ey, x + 12, x + w - 12))
         x += w + rng.choice([24, 28, 32])
 
     last_x, last_w, last_y, _ = buildings[-1]
