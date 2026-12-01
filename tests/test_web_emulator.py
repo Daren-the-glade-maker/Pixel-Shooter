@@ -32,6 +32,23 @@ class WebEmulatorTests(unittest.TestCase):
                     self.assertTrue((ROOT / rel).is_file(), rel)
                     self.assertTrue(rel.startswith(f"{game}/"), rel)
 
+    def test_web_assets_resolve_relative_to_page_deployment_path(self):
+        from urllib.parse import urljoin
+
+        page_url = "https://example.test/Pixel-Shooter/"
+        self.assertEqual(
+            urljoin(page_url, "./games-manifest.json"),
+            "https://example.test/Pixel-Shooter/games-manifest.json",
+        )
+        self.assertEqual(
+            urljoin(page_url, "Skyline-Arena/main.py"),
+            "https://example.test/Pixel-Shooter/Skyline-Arena/main.py",
+        )
+        self.assertIn("new URL('./games-manifest.json', import.meta.url)", self.html)
+        self.assertIn("new URL(relativePath, import.meta.url)", self.html)
+        self.assertNotIn("fetch('/games-manifest.json'", self.html)
+        self.assertNotIn("const url = `/${rel", self.html)
+
     def test_browser_uses_local_pinned_emulator_files(self):
         html = self.html
         self.assertIn("./vendor/micropython.mjs", html)
