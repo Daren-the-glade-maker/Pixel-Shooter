@@ -17,10 +17,33 @@ engine_stubs.install()
 engine_stubs.reset_save()
 
 from game import SkylineGame  # noqa: E402
-from entities import BulletPool, Player  # noqa: E402
-from levels import generate_endless_chunk, ENDLESS_BOSSES  # noqa: E402
+from entities import (  # noqa: E402
+    BOSS_KINDS,
+    ENEMY_STATS,
+    FLYER_KINDS,
+    FxPool,
+    BulletPool,
+    EnemyManager,
+    GROUND_BOSS_KINDS,
+    HOPPER_KINDS,
+    Player,
+    TURRET_KINDS,
+    WALKER_KINDS,
+)
+from levels import (  # noqa: E402
+    ENDLESS_BOSSES,
+    FLYER_ENEMY_KINDS,
+    GROUND_SPAWN_KINDS,
+    SECTORS,
+    THEME_BOSS_KINDS,
+    THEME_ENEMY_SETS,
+    generate_endless_chunk,
+)
 from link import LinkManager, PKT_FMT, PKT_SIZE, STALE_SYNCS  # noqa: E402
 from engine_stubs import Color  # noqa: E402
+
+# Which theme each handcrafted sector belongs to (city/forest/volcano/ice)
+THEME_OF_SECTOR = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 2, 7: 2, 8: 3, 9: 3}
 
 
 def new_game():
@@ -52,6 +75,138 @@ def test_endless_boss_name_and_hp():
     g.is_endless = False
     g._load_sector(2, reset_hp=True)
     assert g.boss_label.text == "SKY SENTINEL"
+
+
+# ---------------------------------------------------------------------------
+# Themed enemy sets: every world fields its own roster & its own boss
+# ---------------------------------------------------------------------------
+def test_theme_enemy_sets_and_bosses():
+    for idx, sec in enumerate(SECTORS):
+        th = THEME_OF_SECTOR[idx]
+        boss_seen = None
+        for (kind, _x, _y, _mn, _mx) in sec["enemies"]:
+            if kind in BOSS_KINDS:
+                boss_seen = kind
+                assert kind in THEME_BOSS_KINDS[th], (idx, kind)
+                assert sec.get("boss_name"), idx
+            else:
+                assert kind in THEME_ENEMY_SETS[th], (idx, kind, th)
+        assert (boss_seen is not None) == sec["has_boss"], idx
+
+    # Boss contract relied on by the emulator suite: one take_damage(180)
+    # kills every adventure boss and pays exactly 1000 points; the classic
+    # Sky Sentinel stays at exactly 180 HP.
+    for kind in BOSS_KINDS:
+        st = ENEMY_STATS[kind]
+        assert st["points"] == 1000, kind
+        assert st["hp"] <= 180, kind
+    assert ENEMY_STATS["boss"]["hp"] == 180
+
+
+# ---------------------------------------------------------------------------
+# Endless generator: theme-matched enemies + bosses across all chunks
+# ---------------------------------------------------------------------------
+def test_endless_theme_matched_roster():
+    seen = set()
+    for chunk in range(48):
+        th = chunk % 4
+        sec = generate_endless_chunk(chunk, 4242 + chunk * 7919)
+        bosses = [k for (k, *_rest) in sec["enemies"] if k in BOSS_KINDS]
+        if sec["has_boss"]:
+            assert len(bosses) == 1, (chunk, bosses)
+            assert bosses[0] in THEME_BOSS_KINDS[th], (chunk, bosses)
+            assert sec["boss_name"] in [b[0] for b in ENDLESS_BOSSES], chunk
+            assert sec["boss_hp"] in [b[1] for b in ENDLESS_BOSSES], chunk
+        else:
+            assert not bosses, chunk
+        for (kind, _x, y, _mn, _mx) in sec["enemies"]:
+            seen.add(kind)
+            if kind in BOSS_KINDS:
+                if kind in GROUND_SPAWN_KINDS:
+                    # Ground bosses stand on the rooftop (roof y in 24..36)
+                    assert 13 <= y <= 25, (chunk, kind, y)
+            else:
+                assert kind in THEME_ENEMY_SETS[th], (chunk, kind, th)
+                if kind in FLYER_ENEMY_KINDS:
+                    assert y <= 4, (chunk, kind, y)
+
+    # The generator must be able to field every regular kind and every boss.
+    all_regular = set()
+    for pool in THEME_ENEMY_SETS.values():
+        all_regular |= set(pool)
+    missing = (all_regular | set(BOSS_KINDS)) - seen
+    assert not missing, sorted(missing)
+
+
+# ---------------------------------------------------------------------------
+# Every one of the 21 kinds runs its AI and (except the city hopper) fires
+# ---------------------------------------------------------------------------
+def test_every_enemy_kind_runs_and_fires():
+    class _DummyPlayer:
+        HALF_W = 4.5
+        HALF_H = 7.5
+
+        def __init__(self):
+            self.x = 340.0
+            self.y = 20.0
+            self.hp = 5
+            self.invuln_timer = 0.0
+
+        def take_damage(self, amount, fx, play_sfx):
+            return False
+
+    tex = {k: object() for k in ENEMY_STATS}
+    mgr = EnemyManager(tex, pool_size=10)
+    player = _DummyPlayer()
+    fx = FxPool(18)
+    bullets = BulletPool(18)
+    buildings = [(-32, 700, 30, 0)]
+    played = []
+
+    def play_sfx(key, channel=0):
+        played.append(key)
+
+    kinds = (list(WALKER_KINDS) + list(FLYER_KINDS) + list(TURRET_KINDS)
+             + list(HOPPER_KINDS) + list(BOSS_KINDS))
+    fired = {}
+    for kind in kinds:
+        if kind in GROUND_BOSS_KINDS:
+            y = 19.0
+        elif kind in BOSS_KINDS:
+            y = -4.0
+        elif kind in FLYER_KINDS:
+            y = -6.0
+        else:
+            y = 20.0
+        mgr.clear()
+        mgr.load_sector([(kind, 340.0, y, 240.0, 440.0)])
+        slot = mgr.slots[0]
+        assert slot.alive, kind
+        if kind in BOSS_KINDS:
+            assert mgr.boss_slot is slot, kind
+        prev = 0
+        volleys = 0
+        for _ in range(300):
+            mgr.update(1.0 / 60.0, player, buildings, bullets, fx, play_sfx)
+            fx.update(1.0 / 60.0)
+            bullets.update(1.0 / 60.0, buildings, fx)
+            now = sum(1 for b in bullets.items if b.active)
+            if now > prev:
+                volleys += 1
+            prev = now
+        fired[kind] = volleys
+        pts = slot.take_damage(9999, fx, play_sfx)
+        expect = 1000 if kind in BOSS_KINDS else ENEMY_STATS[kind]["points"]
+        assert pts == expect, (kind, pts, expect)
+        bullets.clear()
+        fx.clear()
+
+    # The classic city hopper stays a pure contact hazard; everything else
+    # (walkers, flyers, turrets, themed hoppers, all 5 bosses) must attack.
+    assert fired["hopper"] == 0, fired
+    for kind in kinds:
+        if kind != "hopper":
+            assert fired[kind] > 0, (kind, fired[kind])
 
 
 # ---------------------------------------------------------------------------
