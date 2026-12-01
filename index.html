@@ -275,7 +275,10 @@
     }
 
     async function mountGame(name, target) {
-      const response = await fetch('/games-manifest.json', { cache: 'no-cache' });
+      // Resolve assets from the page location, not the host root, so the emulator
+      // also works when deployed below a project subpath (for example GitHub Pages).
+      const manifestUrl = new URL('./games-manifest.json', import.meta.url);
+      const response = await fetch(manifestUrl, { cache: 'no-cache' });
       if (!response.ok) throw new Error(`Could not load game manifest (${response.status})`);
       const manifest = await response.json();
       const paths = manifest[name];
@@ -286,8 +289,9 @@
       await Promise.all(Array.from({ length: Math.min(limiter, paths.length) }, async () => {
         while (next < paths.length) {
           const rel = paths[next++];
-          const url = `/${rel.split('/').map(encodeURIComponent).join('/')}`;
-          const fileResponse = await fetch(url);
+          const relativePath = rel.split('/').map(encodeURIComponent).join('/');
+          const fileUrl = new URL(relativePath, import.meta.url);
+          const fileResponse = await fetch(fileUrl);
           if (!fileResponse.ok) throw new Error(`Could not load ${rel} (${fileResponse.status})`);
           const bytes = new Uint8Array(await fileResponse.arrayBuffer());
           const virtualPath = `${target}/${rel.slice(prefix.length)}`;
