@@ -24,7 +24,7 @@ from entities import (
     set_pos,
 )
 from levels import SECTORS, generate_endless_chunk
-from link import LinkManager
+from link import LinkManager, MODE_ADVENTURE, MODE_ENDLESS
 from weapons import WEAPONS
 
 STATE_TITLE = 0
@@ -129,6 +129,7 @@ class SkylineGame:
         self.pick_cursor = 0    # 0 = mode picker, 1 = players picker
         self.is_endless = False
         self.is_2p = False
+        self._link_mode_mismatch = False
         self.endless_seed = 1337
         self.chunk_idx = 0
         self.coins = 0
@@ -632,6 +633,7 @@ class SkylineGame:
         self.is_endless = (self.pick_mode == 1)
         self.is_2p = (self.pick_players == 1)
         self._link_announced = False
+        self._link_mode_mismatch = False
         if self.is_2p:
             self.link.start()
         else:
@@ -649,13 +651,16 @@ class SkylineGame:
         self.player.equip(0)
         self._load_sector(0, reset_hp=True)
         self._set_hud_visible(True)
-        if self.is_2p and not self.link.is_connected():
+        if self.is_2p:
+            # Wait for an application-level Skyline Strike packet, not just USB
+            # enumeration. A Wall Racer or other CDC device can make engine_link
+            # report connected without speaking this game's protocol.
             self.state = STATE_LINK_WAIT
             self._show_overlay(
                 "2P LINK CABLE",
+                "SAME MODE BOTH",
                 "CONNECT USB-C",
-                "TO OTHER THUMBY",
-                "WAITING...",
+                "WAITING FOR P2",
                 "B: PLAY 1P SOLO",
                 COL_OV_TITLE,
             )
@@ -795,12 +800,44 @@ class SkylineGame:
                 False,
                 self.sector_idx,
                 self.score,
+                MODE_ENDLESS if self.is_endless else MODE_ADVENTURE,
+                self.endless_seed,
             )
-            if self.link.is_connected() or self.link.remote_seen:
+            local_mode = MODE_ENDLESS if self.is_endless else MODE_ADVENTURE
+            if self.link.remote_seen and self.link.remote_mode != local_mode:
+                if not self._link_mode_mismatch:
+                    self._show_overlay(
+                        "MODE MISMATCH",
+                        "SELECT SAME MODE",
+                        "BOTH ADVENTURE",
+                        "OR BOTH ENDLESS",
+                        "B: PLAY 1P SOLO",
+                        COL_OV_WARN,
+                    )
+                self._link_mode_mismatch = True
+            elif self.link.remote_seen:
+                self._link_mode_mismatch = False
+                # Endless worlds are seeded independently by default. Use the
+                # host's seed on the client so both devices generate identical
+                # chunks and remain in lockstep as they advance.
+                if self.is_endless and not self.link.is_host():
+                    self.endless_seed = self.link.remote_seed
+                    self._load_sector(0, reset_hp=True)
                 self._hide_overlay()
                 self.state = STATE_PLAYING
                 self._show_toast("2P LINKED!", COL_PIP_OK, 1.4)
-            elif engine_io.B.is_just_pressed or engine_io.MENU.is_just_pressed:
+            elif self._link_mode_mismatch:
+                self._link_mode_mismatch = False
+                self._show_overlay(
+                    "2P LINK CABLE",
+                    "SAME MODE BOTH",
+                    "CONNECT USB-C",
+                    "WAITING FOR P2",
+                    "B: PLAY 1P SOLO",
+                    COL_OV_TITLE,
+                )
+
+            if self.state == STATE_LINK_WAIT and (engine_io.B.is_just_pressed or engine_io.MENU.is_just_pressed):
                 self.is_2p = False
                 self.link.stop()
                 self._hide_overlay()
@@ -945,6 +982,8 @@ class SkylineGame:
                 engine_io.B.is_pressed,
                 self.sector_idx,
                 self.score,
+                MODE_ENDLESS if self.is_endless else MODE_ADVENTURE,
+                self.endless_seed,
             )
             if self.link.remote_seen:
                 if not self._link_announced:
@@ -959,7 +998,10 @@ class SkylineGame:
                 # Surface the peer's received HP/score (received data currently drives
                 # display only; shared combat/world sync is still a design gap).
                 self._update_remote_hud()
-                if self.link.remote_sector > self.sector_idx:
+                local_mode = MODE_ENDLESS if self.is_endless else MODE_ADVENTURE
+                sector_valid = self.is_endless or self.link.remote_sector < len(SECTORS)
+                if (self.link.remote_mode == local_mode and sector_valid
+                        and self.link.remote_sector > self.sector_idx):
                     self._load_sector(self.link.remote_sector, reset_hp=False)
                     return
             else:
