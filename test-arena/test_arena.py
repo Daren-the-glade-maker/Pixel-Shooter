@@ -4,6 +4,9 @@ import sys
 import struct
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
+if not os.path.isfile(os.path.join(ROOT, "Skyline-Arena", "main.py")):
+    print("SKIP: Skyline Arena is cleared while the game is being rebuilt.")
+    raise SystemExit(0)
 sys.path.insert(0, os.path.join(ROOT, "test-arena"))
 sys.path.insert(0, os.path.join(ROOT, "Skyline-Arena"))
 import engine_stubs

@@ -7,6 +7,10 @@ import { BUTTONS, ThumbyColorHeadlessEmulator } from "../tests/headless_emulator
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
 const GAME_DIR = path.join(ROOT, "Skyline-Arena");
+if (!fs.existsSync(path.join(GAME_DIR, "main.py"))) {
+    console.log("SKIP: Skyline Arena is cleared while the game is being rebuilt.");
+    process.exit(0);
+}
 const CACHE = path.join(ROOT, ".cache", "emulator");
 const emu = new ThumbyColorHeadlessEmulator({ cacheDir: CACHE });
 await emu.init();

@@ -39,7 +39,8 @@
     .picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 850px; margin: 0 auto; }
     .game-card { position: relative; overflow: hidden; min-height: 220px; border: 1px solid var(--line); border-radius: 17px; padding: 24px; text-align: left; color: var(--text); cursor: pointer; background: linear-gradient(145deg, rgba(22, 38, 61, .96), rgba(13, 21, 37, .96)); transition: transform .18s, border-color .18s, box-shadow .18s; }
     .game-card::after { content: ""; position: absolute; right: -45px; bottom: -92px; width: 230px; height: 200px; border-radius: 50%; opacity: .12; filter: blur(3px); background: var(--accent); }
-    .game-card:hover, .game-card:focus-visible { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent), white 16%); box-shadow: 0 16px 42px rgba(0,0,0,.23), 0 0 30px color-mix(in srgb, var(--accent), transparent 88%); outline: none; }
+    .game-card:hover:not(:disabled), .game-card:focus-visible:not(:disabled) { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent), white 16%); box-shadow: 0 16px 42px rgba(0,0,0,.23), 0 0 30px color-mix(in srgb, var(--accent), transparent 88%); outline: none; }
+    .game-card:disabled { cursor: not-allowed; opacity: .63; }
     .game-card.arena { --accent: var(--violet); }
     .game-card.strike { --accent: var(--cyan); }
     .card-top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; }
@@ -115,11 +116,11 @@
         <p>Boot an authentic 128 × 128 Thumby Color game in your browser. Pick a cartridge to load it into the emulator.</p>
       </div>
       <div class="picker">
-        <button class="game-card arena" data-game="Skyline-Arena" aria-label="Boot Skyline Arena">
-          <div class="card-top"><span class="card-icon">✦</span><span class="arrow">↗</span></div>
+        <button class="game-card arena" type="button" disabled aria-label="Skyline Arena is being rebuilt">
+          <div class="card-top"><span class="card-icon">✦</span><span class="arrow">◌</span></div>
           <h2>Skyline Arena</h2>
-          <p>Face off against the adaptive cyborg in a rooftop duel. Bring your best timing.</p>
-          <span class="card-path">/games/Skyline-Arena/</span>
+          <p>This cartridge is being rebuilt. Its emulator launch will return when the new game files are ready.</p>
+          <span class="card-path">Under reconstruction · /games/Skyline-Arena/</span>
         </button>
         <button class="game-card strike" data-game="Skyline-Strike" aria-label="Boot Skyline Strike">
           <div class="card-top"><span class="card-icon">⌁</span><span class="arrow">↗</span></div>
@@ -283,6 +284,7 @@
       const manifest = await response.json();
       const paths = manifest[name];
       if (!Array.isArray(paths)) throw new Error(`No files registered for ${name}`);
+      if (paths.length === 0) throw new Error(`${name} is being rebuilt and cannot boot yet.`);
       const prefix = `${name}/`;
       const limiter = 8;
       let next = 0;
