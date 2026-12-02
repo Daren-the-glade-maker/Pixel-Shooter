@@ -41,6 +41,7 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
   3. **Grove Warden** (`165 HP`, S6) — elder bark-walker mech with steel-banded trunk and glowing heart; wide green seed fans.
   4. **Obsidian Maw** (`175 HP`, S8) — giant cinder walker on hydraulic pistons; leaps at you and detonates a 4-way magma burst on landing.
   5. **Cryo Titan** (`170 HP`, S10) — glacier flurry mech over a steel endoskeleton; fast, narrow ice fans.
+- **2P USB-C Link in Adventure and Endless:** Both devices wait for a valid Skyline Strike peer handshake, require the same mode, and Endless clients adopt the host's world seed so generated chunks match.
 - **Retro Chiptune SFX & Persistent High Score:** Procedural 11 kHz WAV sound effects across 4 audio channels plus persistent best-score saving via `engine_save`.
 
 ---
@@ -54,6 +55,8 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 | `B` | Shoot equipped gun |
 | `LB` / `RB` | Cycle through all 5 guns (usable mid-action or on the Pause screen) |
 | `MENU` | Pause / inspect weapon stats & swap guns (`B` while paused restarts) |
+
+For 2P Link, select **the same mode** (Adventure or Endless) and **2P Link** on both devices before starting. Connect the USB-C link cable; the session begins after both games exchange a Skyline Strike handshake. A different link-cable game can establish USB connection, but it does not speak Skyline Strike's game protocol.
 
 ---
 

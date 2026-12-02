@@ -16,7 +16,7 @@ import engine_stubs  # noqa: E402
 engine_stubs.install()
 engine_stubs.reset_save()
 
-from game import SkylineGame  # noqa: E402
+from game import STATE_LINK_WAIT, STATE_PLAYING, SkylineGame  # noqa: E402
 from entities import (  # noqa: E402
     BOSS_KINDS,
     ENEMY_STATS,
@@ -39,7 +39,8 @@ from levels import (  # noqa: E402
     THEME_ENEMY_SETS,
     generate_endless_chunk,
 )
-from link import LinkManager, PKT_FMT, PKT_SIZE, STALE_SYNCS  # noqa: E402
+import link as link_module  # noqa: E402
+from link import LinkManager, MODE_ADVENTURE, MODE_ENDLESS, PKT_FMT, PKT_SIZE, STALE_SYNCS  # noqa: E402
 from engine_stubs import Color  # noqa: E402
 
 # Which theme each handcrafted sector belongs to (city/forest/volcano/ice)
@@ -388,9 +389,153 @@ class _MockLink:
         return out
 
 
-def _pkt(x=10, y=20, facing=1, weapon=2, hp=3, firing=1, sector=1, score=4242):
+def _pkt(x=10, y=20, facing=1, weapon=2, hp=3, firing=1, mode=MODE_ADVENTURE,
+         sector=1, score=4242, seed=0):
     return bytearray(struct.pack(PKT_FMT, b"SK", x * 10, y * 10, facing,
-                                weapon, hp, firing, sector, score))
+                                weapon, hp, firing, mode, sector, score, seed))
+
+
+def test_link_packet_carries_mode_and_large_endless_chunk_seed():
+    lm = LinkManager()
+    lm.mock = _MockLink()
+    lm.enabled = True
+    lm.mock.rx = _pkt(mode=MODE_ENDLESS, sector=300, seed=0x1234ABCD)
+    lm.sync(1, 2, 1, 3, 4, True, 300, 900, MODE_ENDLESS, 0x1234ABCD)
+    assert lm.remote_seen is True
+    assert lm.remote_mode == MODE_ENDLESS
+    assert lm.remote_sector == 300
+    assert lm.remote_seed == 0x1234ABCD
+    assert len(lm.mock.tx) == PKT_SIZE
+
+
+def test_two_peer_link_packet_exchange_in_both_modes():
+    class Endpoint:
+        def __init__(self, host):
+            self.host = host
+            self.peer = None
+            self.rx = bytearray()
+
+        def connected(self):
+            return True
+
+        def is_host(self):
+            return self.host
+
+        def send(self, data):
+            self.peer.rx.extend(data)
+
+        def available(self):
+            return len(self.rx)
+
+        def read(self, count):
+            data = bytes(self.rx[:count])
+            self.rx = self.rx[count:]
+            return data
+
+    host_ep, client_ep = Endpoint(True), Endpoint(False)
+    host_ep.peer, client_ep.peer = client_ep, host_ep
+    host, client = LinkManager(), LinkManager()
+    host.mock, client.mock = host_ep, client_ep
+    host.enabled = client.enabled = True
+
+    host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
+    client.sync(30, 18, -1, 2, 4, True, 0, 0, MODE_ADVENTURE, 0)
+    host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
+    assert host.remote_seen and client.remote_seen
+    assert host.remote_x == 30 and client.remote_x == 12
+    assert host.remote_mode == client.remote_mode == MODE_ADVENTURE
+
+    seed = 0x24681357
+    host.sync(40, 18, 1, 1, 5, False, 37, 80, MODE_ENDLESS, seed)
+    client.sync(45, 16, -1, 2, 4, True, 37, 70, MODE_ENDLESS, seed + 1)
+    host.sync(40, 18, 1, 1, 5, False, 37, 80, MODE_ENDLESS, seed)
+    assert host.remote_mode == client.remote_mode == MODE_ENDLESS
+    assert host.remote_sector == client.remote_sector == 37
+    assert host.remote_seed == seed + 1 and client.remote_seed == seed
+
+
+def test_link_start_and_reconnect_support_older_sdk_api():
+    class OlderEngineLink:
+        """Wall Racer-compatible API with no is_started/disconnected callback."""
+        def __init__(self):
+            self.connected_cb = None
+            self.starts = 0
+            self.stops = 0
+            self._conn = False
+
+        def set_connected_cb(self, cb):
+            self.connected_cb = cb
+
+        def start(self):
+            self.starts += 1
+
+        def stop(self):
+            self.stops += 1
+
+        def connected(self):
+            return self._conn
+
+        def send(self, _data):
+            return 0
+
+        def available(self):
+            return 0
+
+        def read(self, _count):
+            return None
+
+    old_link = link_module.engine_link
+    legacy = OlderEngineLink()
+    link_module.engine_link = legacy
+    try:
+        lm = LinkManager()
+        lm.start()
+        assert legacy.starts == 1, "start must not depend on is_started()"
+        assert legacy.connected_cb is not None
+        legacy._conn = True
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        legacy._conn = False  # Older SDK has no disconnect callback to notify us.
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert legacy.starts == 2, "polling should restart discovery after unplug"
+        lm.stop()
+        assert legacy.stops == 1
+    finally:
+        link_module.engine_link = old_link
+
+
+def test_endless_link_wait_adopts_host_world_seed():
+    class ClientMockLink(_MockLink):
+        def is_host(self):
+            return False
+
+    g = new_game()
+    g.pick_mode = 1
+    g.pick_players = 1
+    g.link.mock = ClientMockLink()
+    g._start_new_game()
+    assert g.state == STATE_LINK_WAIT
+    local_seed = g.endless_seed
+    host_seed = 0x13572468
+    g.link.mock.rx = _pkt(mode=MODE_ENDLESS, sector=0, seed=host_seed)
+    g.step(1.0 / 60.0)
+    assert g.state == STATE_PLAYING
+    assert g.endless_seed == host_seed
+    assert g.endless_seed != local_seed
+    assert g._current_sec()["buildings"] == generate_endless_chunk(0, host_seed)["buildings"]
+
+
+def test_link_requires_skyline_protocol_and_matching_mode():
+    g = new_game()
+    g.pick_mode = 1
+    g.pick_players = 1
+    g.link.mock = _MockLink()
+    g._start_new_game()
+    assert g.state == STATE_LINK_WAIT, "USB enumeration alone must not start a Skyline session"
+    g.link.mock.rx = _pkt(mode=MODE_ADVENTURE, sector=0)
+    g.step(1.0 / 60.0)
+    assert g.state == STATE_LINK_WAIT
+    assert g.ov_title.text == "MODE MISMATCH"
+    assert g._link_mode_mismatch
 
 
 def test_link_clean_packet():

@@ -333,15 +333,25 @@ class MockLink:
         out = bytes(self.buf[:n])
         self.buf = self.buf[n:]
         return out
-g.is_2p = True
+g.pick_players = 1
+g.pick_mode = 0
 g.link.mock = MockLink()
-g.link.start()
+g._start_new_game()
 `);
-    await stepFrames(emu, 2, 0);
-    const r = await evalJson(emu, `{"seen": g.link.remote_seen, "op": g.remote_sprite.opacity}`);
-    assert.equal(r.seen, true, "Expected remote player seen via LinkManager");
-    assert.equal(r.op, 1.0, "Expected remote_sprite visible");
-    console.log("  PASS: 2P Link Cable loopback sync & remote sprite verified!");
+    await stepFrames(emu, 3, 0);
+    const adventure = await evalJson(emu, `{"seen": g.link.remote_seen, "op": g.remote_sprite.opacity, "state": g.state, "mode": g.link.remote_mode}`);
+    assert.equal(adventure.seen, true, "Adventure handshake should detect its Skyline peer");
+    assert.equal(adventure.op, 1.0, "Adventure should show the remote player");
+    assert.equal(adventure.state, 1, "Adventure handshake should enter gameplay");
+    assert.equal(adventure.mode, 0, "Adventure mode should be reported on link packets");
+    await emu.runPython("g.pick_mode = 1; g._start_new_game()");
+    await stepFrames(emu, 3, 0);
+    const endless = await evalJson(emu, `{"seen": g.link.remote_seen, "state": g.state, "mode": g.link.remote_mode, "seed": g.link.remote_seed, "local_seed": g.endless_seed}`);
+    assert.equal(endless.seen, true, "Endless handshake should detect its Skyline peer");
+    assert.equal(endless.state, 1, "Endless handshake should enter gameplay");
+    assert.equal(endless.mode, 1, "Endless mode should be reported on link packets");
+    assert.equal(endless.seed, endless.local_seed, "Endless peers should share the host world seed");
+    console.log("  PASS: Adventure and Endless link handshakes detect peers and sync their worlds!");
   }
 
   // Run a multi-line Python block (which must end with the __STATE__ print) and
@@ -461,11 +471,11 @@ class FragMock:
     def available(self): return len(self.rx)
     def read(self, n):
         out = bytes(self.rx[:n]); self.rx = self.rx[n:]; return out
-PKT = "<2shhbBBBBH"
+PKT = "<2shhbBBBBHHI"
 g.is_2p = True
 g.link.mock = FragMock()
 g.link.enabled = True
-pkt = bytearray(struct.pack(PKT, b"SK", 100, 200, 1, 2, 3, 1, 1, 4242))
+pkt = bytearray(struct.pack(PKT, b"SK", 100, 200, 1, 2, 3, 1, 0, 1, 4242, 0))
 # Leading garbage with no valid magic -> skipped, real packet found
 g.link.mock.rx = bytearray([9,9,9,9,9]) + pkt
 g.link.sync(0,0,1,0,5,False,0,0)
