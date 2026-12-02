@@ -14,20 +14,27 @@ class WebEmulatorTests(unittest.TestCase):
         cls.html = (ROOT / "index.html").read_text(encoding="utf-8")
         cls.manifest = json.loads((ROOT / "games-manifest.json").read_text(encoding="utf-8"))
 
-    def test_picker_mounts_both_games_at_requested_virtual_paths(self):
-        for name in ("Skyline-Arena", "Skyline-Strike"):
-            with self.subTest(game=name):
-                self.assertIn(f'data-game="{name}"', self.html)
-                self.assertIn(f"/games/{name}/", self.html)
-                self.assertTrue(self.manifest[name])
-                self.assertIn(f"/games/${{name}}", self.html)
-                self.assertIn("main.py", [Path(p).name for p in self.manifest[name]])
+    def test_picker_keeps_empty_arena_disabled_and_strike_bootable(self):
+        arena_card = self.html.split('class="game-card arena"', 1)[1].split("</button>", 1)[0]
+        self.assertIn("disabled", arena_card)
+        self.assertIn("Under reconstruction", arena_card)
+        self.assertNotIn('data-game="Skyline-Arena"', arena_card)
+        self.assertEqual(self.manifest["Skyline-Arena"], [])
+
+        self.assertIn('data-game="Skyline-Strike"', self.html)
+        self.assertIn("/games/Skyline-Strike/", self.html)
+        self.assertIn("/games/${name}", self.html)
+        self.assertIn("main.py", [Path(p).name for p in self.manifest["Skyline-Strike"]])
 
     def test_manifest_contains_only_existing_game_files(self):
         for game, paths in self.manifest.items():
             with self.subTest(game=game):
-                self.assertGreater(len(paths), 1)
                 self.assertEqual(len(paths), len(set(paths)))
+                if game == "Skyline-Arena":
+                    self.assertEqual(paths, [])
+                    self.assertTrue((ROOT / game / ".gitkeep").is_file())
+                    continue
+                self.assertGreater(len(paths), 1)
                 for rel in paths:
                     self.assertTrue((ROOT / rel).is_file(), rel)
                     self.assertTrue(rel.startswith(f"{game}/"), rel)
