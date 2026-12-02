@@ -97,6 +97,20 @@ class SkylineGame:
         self.sky_textures = [TextureResource(s["sky"], False) for s in SECTORS]
         self.bg_far_tex = TextureResource("assets/bg_far.bmp", True)
         self.bg_mid_tex = TextureResource("assets/bg_mid.bmp", True)
+        # Each world gets distinct tiled parallax BMP layers; city keeps its
+        # original skyline while forest, magma and ice use matching scenery.
+        self.bg_far_textures = [
+            self.bg_far_tex,
+            TextureResource("assets/bg_forest_far.bmp", True),
+            TextureResource("assets/bg_lava_far.bmp", True),
+            TextureResource("assets/bg_ice_far.bmp", True),
+        ]
+        self.bg_mid_textures = [
+            self.bg_mid_tex,
+            TextureResource("assets/bg_forest_mid.bmp", True),
+            TextureResource("assets/bg_lava_mid.bmp", True),
+            TextureResource("assets/bg_ice_mid.bmp", True),
+        ]
         self.roof_textures = [
             TextureResource("assets/roof_brick.bmp", True),
             TextureResource("assets/roof_glass.bmp", True),
@@ -512,6 +526,22 @@ class SkylineGame:
         sec = self._cached_sec
         if self.is_endless:
             theme = idx % 4
+        else:
+            sky_path = sec["sky"]
+            if sky_path == "assets/sky_forest.bmp":
+                theme = 1
+            elif sky_path == "assets/sky_lava.bmp":
+                theme = 2
+            elif sky_path == "assets/sky_ice.bmp":
+                theme = 3
+            else:
+                theme = 0
+        for node in self.far_nodes:
+            node.texture = self.bg_far_textures[theme]
+        for node in self.mid_nodes:
+            node.texture = self.bg_mid_textures[theme]
+
+        if self.is_endless:
             if theme == 1:
                 sky_tex = self.forest_sky_tex
             elif theme == 2:
@@ -651,7 +681,7 @@ class SkylineGame:
             sy = (s * 0.5) if (((self.frame_count >> 1) & 1) == 0) else -(s * 0.5)
         set_pos(self.camera, self.cam_x + sx, self.cam_y + sy)
 
-        # Seamless 2-layer parallax city skyline
+        # Seamless 2-layer parallax scenery (the active theme is selected per sector)
         far_shift = (self.cam_x * 0.22) % 128.0
         far_x0 = self.cam_x - far_shift
         set_pos(self.far_nodes[0], far_x0, self.cam_y + 18.0)

@@ -301,6 +301,171 @@ def generate_parallax_mid():
     write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_mid.bmp"), 128, 64, c.px)
 
 
+def _fill_polygon(c, points, color):
+    """Fill a small polygon with deterministic integer scanlines."""
+    min_y = max(0, int(min(y for _x, y in points)))
+    max_y = min(c.h - 1, int(max(y for _x, y in points)))
+    for y in range(min_y, max_y + 1):
+        hits = []
+        for i, (x1, y1) in enumerate(points):
+            x2, y2 = points[(i + 1) % len(points)]
+            if y1 == y2 or y < min(y1, y2) or y >= max(y1, y2):
+                continue
+            hits.append(x1 + (y - y1) * (x2 - x1) / float(y2 - y1))
+        hits.sort()
+        for i in range(0, len(hits) - 1, 2):
+            for x in range(max(0, int(math.ceil(hits[i]))), min(c.w, int(math.floor(hits[i + 1])) + 1)):
+                c.set(x, y, color)
+
+
+def _draw_pine(c, cx, base, width, height, colors, trunk=True):
+    """Layered pixel fir; x may extend outside the tile for seamless repeats."""
+    half = width // 2
+    _fill_polygon(c, [(cx, base - height), (cx - half, base), (cx + half, base)], colors[0])
+    for branch in range(3):
+        y = base - 5 - branch * max(4, height // 4)
+        span = max(2, half - branch * 3)
+        _fill_polygon(c, [(cx, y - max(3, height // 5)), (cx - span, y), (cx + span, y)], colors[1 + (branch % 2)])
+        c.hline(cx - span + 2, y - 1, max(1, span * 2 - 4), colors[-1])
+    if trunk:
+        c.rect(cx - 1, base - 4, 3, 4, colors[0])
+
+
+def _draw_volcano(c, cx, base, width, height, rock, edge, lava, snow=None):
+    """Angular cone with a notched crater and visible hot/cold seams."""
+    half = width // 2
+    rim_y = base - height
+    points = [
+        (cx - half, base), (cx - width * 0.34, base - height * 0.40),
+        (cx - width * 0.20, rim_y + 6), (cx - 7, rim_y + 2),
+        (cx - 4, rim_y + 6), (cx + 4, rim_y + 6),
+        (cx + 8, rim_y), (cx + width * 0.20, rim_y + 8),
+        (cx + width * 0.34, base - height * 0.38), (cx + half, base),
+    ]
+    _fill_polygon(c, points, rock)
+    _fill_polygon(c, [(cx - half, base), (cx - width * 0.32, base - height * 0.40),
+                      (cx - 7, rim_y + 2), (cx - 4, rim_y + 6), (cx - 1, rim_y + 7),
+                      (cx - width * 0.12, base)], edge)
+    # Molten river spills from the crater down the near slope.
+    for step in range(max(4, height // 5)):
+        y = rim_y + 8 + step * 4
+        x = int(cx + 4 + step * 2)
+        c.hline(x, y, max(2, 5 - step // 3), lava if step % 3 else edge)
+    c.hline(cx - 7, rim_y + 5, 12, lava)
+    if snow:
+        _fill_polygon(c, [(cx - 10, rim_y + 7), (cx - 5, rim_y + 3),
+                          (cx - 2, rim_y + 7), (cx + 3, rim_y + 4),
+                          (cx + 8, rim_y + 8)], snow)
+
+
+def _draw_ice_peak(c, cx, base, width, height, rock, shadow, snow, glacier):
+    """Faceted alpine peak with bright cap and blue glacier faces."""
+    half = width // 2
+    peak = base - height
+    _fill_polygon(c, [(cx - half, base), (cx - 8, peak + 16), (cx, peak),
+                      (cx + 8, peak + 13), (cx + half, base)], rock)
+    _fill_polygon(c, [(cx - 8, peak + 16), (cx, peak), (cx + 8, peak + 13),
+                      (cx + 3, peak + 11), (cx, peak + 7), (cx - 3, peak + 12)], snow)
+    _fill_polygon(c, [(cx - 7, peak + 17), (cx - 1, peak + 9),
+                      (cx + 1, base - 8), (cx - 17, base)], glacier)
+    _fill_polygon(c, [(cx + 6, peak + 16), (cx + half - 4, base),
+                      (cx + 13, base), (cx + 2, peak + 13)], shadow)
+    c.vline(cx - 3, peak + 20, max(1, height // 3), snow)
+    c.vline(cx + 4, peak + 24, max(1, height // 4), glacier)
+
+
+def generate_themed_parallax():
+    """Theme-matched transparent skyline layers for forest, volcano and ice worlds."""
+    # Forest distance: layered fir canopies and trunks instead of any rooftops.
+    c = Canvas(128, 56, None)
+    far_palettes = [
+        ((14, 38, 32), (24, 66, 44), (32, 82, 48), (52, 104, 58)),
+        ((12, 32, 30), (20, 54, 42), (30, 76, 52), (42, 90, 54)),
+    ]
+    for i, base_x in enumerate(range(0, 128, 16)):
+        for cx in (base_x - 128, base_x, base_x + 128):
+            palette = far_palettes[i % len(far_palettes)]
+            _draw_pine(c, cx, 56, 18 + (i % 3) * 3, 24 + (i % 4) * 5, palette, trunk=False)
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_forest_far.bmp"), 128, 56, c.px)
+
+    # Forest midground: broadleaf crowns, branching limbs, and hanging vines.
+    c = Canvas(128, 64, None)
+    leaf_dark, leaf_mid, leaf_light, trunk = (20, 58, 34), (34, 102, 48), (72, 142, 62), (66, 48, 32)
+    for i, base_x in enumerate((0, 32, 64, 96, 128)):
+        cx = base_x + (i % 2) * 5
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            top = 10 + (i % 3) * 4
+            c.rect(x - 2, top + 15, 5, 64 - (top + 15), trunk)
+            c.vline(x, top + 17, 64 - (top + 17), (92, 62, 36))
+            for ox, oy, radius, col in [
+                (-10, 13, 10, leaf_dark), (0, 8, 13, leaf_mid), (11, 13, 10, leaf_dark),
+                (-5, 18, 9, leaf_mid), (7, 18, 9, leaf_mid), (1, 4, 5, leaf_light),
+            ]:
+                c.circle(x + ox, top + oy, radius, col)
+            c.hline(x - 12, top + 24, 6, leaf_light)
+            c.hline(x + 6, top + 27, 5, leaf_light)
+            c.vline(x - 9, top + 24, 5, leaf_dark)
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_forest_mid.bmp"), 128, 64, c.px)
+
+    # Volcanic distance: overlapping dark cones, crater notches, lava vents and smoke.
+    c = Canvas(128, 56, None)
+    for cx, width, height, rock, edge in [
+        (0, 76, 48, (48, 28, 36), (72, 38, 38)),
+        (64, 66, 40, (38, 26, 34), (58, 34, 38)),
+        (128, 76, 48, (48, 28, 36), (72, 38, 38)),
+    ]:
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            if -40 <= x <= 168:
+                _draw_volcano(c, x, 56, width, height, rock, edge, (242, 92, 24))
+    # Pixel smoke puffs float above both crater shapes.
+    for cx, cy in ((2, 2), (65, 7), (126, 2)):
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            c.circle(x, cy, 3, (78, 48, 52))
+            c.circle(x + 4, cy - 2, 2, (102, 60, 54))
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_lava_far.bmp"), 128, 56, c.px)
+
+    # Volcanic midground: near black basalt slopes with bright exposed magma seams.
+    c = Canvas(128, 64, None)
+    for cx in (0, 64, 128):
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            if -48 <= x <= 176:
+                _draw_volcano(c, x, 64, 92, 58 if cx % 128 == 0 else 48,
+                              (30, 24, 32), (62, 34, 36), (255, 114, 26), snow=None)
+                c.vline(x + 4, 24, 12, (255, 188, 48))
+                c.vline(x + 5, 27, 9, (255, 82, 18))
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_lava_mid.bmp"), 128, 64, c.px)
+
+    # Ice distance: cold mountain silhouettes with white caps and blue glacier faces.
+    c = Canvas(128, 56, None)
+    for i, cx in enumerate((0, 48, 96, 128)):
+        variant = 0 if cx == 128 else i
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            if -64 <= x <= 192:
+                _draw_ice_peak(c, x, 56, 78 if variant % 2 == 0 else 66,
+                               50 if variant % 2 == 0 else 40,
+                               (38, 70, 106), (28, 54, 86), (224, 246, 255), (82, 160, 204))
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_ice_far.bmp"), 128, 56, c.px)
+
+    # Ice midground: closer glacier walls with broken ridges, blue ice and crevasses.
+    c = Canvas(128, 64, None)
+    for i, cx in enumerate((0, 42, 84, 128)):
+        variant = 0 if cx == 128 else i
+        for shift in (-128, 0, 128):
+            x = cx + shift
+            if -68 <= x <= 196:
+                _draw_ice_peak(c, x, 64, 94 if variant % 2 == 0 else 76,
+                               58 if variant % 2 == 0 else 50,
+                               (44, 100, 148), (28, 68, 112), (232, 250, 255), (104, 198, 232))
+                c.vline(x - 12, 38, 12, (178, 232, 248))
+                c.vline(x + 14, 42, 10, (36, 92, 142))
+    write_bmp_8bit(os.path.join(ASSETS_DIR, "bg_ice_mid.bmp"), 128, 64, c.px)
+
+
 def generate_rooftop_tiles():
     """Three distinct 32x64 playable building facade tiles with crisp roof parapets."""
     # 1) Brick Brownstone
@@ -2027,6 +2192,7 @@ def main():
 
     generate_parallax_far()
     generate_parallax_mid()
+    generate_themed_parallax()
     generate_rooftop_tiles()
     generate_props()
     generate_player()

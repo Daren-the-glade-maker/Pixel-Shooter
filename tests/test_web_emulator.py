@@ -27,6 +27,11 @@ class WebEmulatorTests(unittest.TestCase):
         self.assertIn("main.py", [Path(p).name for p in self.manifest["Skyline-Strike"]])
 
     def test_manifest_contains_only_existing_game_files(self):
+        for filename in (
+            "bg_forest_far.bmp", "bg_forest_mid.bmp", "bg_lava_far.bmp",
+            "bg_lava_mid.bmp", "bg_ice_far.bmp", "bg_ice_mid.bmp",
+        ):
+            self.assertIn(f"Skyline-Strike/assets/{filename}", self.manifest["Skyline-Strike"])
         for game, paths in self.manifest.items():
             with self.subTest(game=game):
                 self.assertEqual(len(paths), len(set(paths)))

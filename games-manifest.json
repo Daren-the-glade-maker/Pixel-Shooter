@@ -2,6 +2,12 @@
   "Skyline-Arena": [],
   "Skyline-Strike": [
     "Skyline-Strike/assets/bg_far.bmp",
+    "Skyline-Strike/assets/bg_forest_far.bmp",
+    "Skyline-Strike/assets/bg_forest_mid.bmp",
+    "Skyline-Strike/assets/bg_ice_far.bmp",
+    "Skyline-Strike/assets/bg_ice_mid.bmp",
+    "Skyline-Strike/assets/bg_lava_far.bmp",
+    "Skyline-Strike/assets/bg_lava_mid.bmp",
     "Skyline-Strike/assets/bg_mid.bmp",
     "Skyline-Strike/assets/enemy_bark.bmp",
     "Skyline-Strike/assets/enemy_boss.bmp",
