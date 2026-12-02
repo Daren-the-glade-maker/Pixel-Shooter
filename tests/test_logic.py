@@ -104,6 +104,51 @@ def test_theme_enemy_sets_and_bosses():
 
 
 # ---------------------------------------------------------------------------
+# Theme-specific parallax BMPs are selected for each adventure/endless world
+# ---------------------------------------------------------------------------
+def test_theme_background_assets_and_sector_selection():
+    far_files = (
+        "bg_far.bmp", "bg_forest_far.bmp", "bg_lava_far.bmp", "bg_ice_far.bmp",
+    )
+    mid_files = (
+        "bg_mid.bmp", "bg_forest_mid.bmp", "bg_lava_mid.bmp", "bg_ice_mid.bmp",
+    )
+    asset_dir = os.path.join(os.path.dirname(__file__), "..", "Skyline-Strike", "assets")
+    backgrounds = []
+    for filename, expected_height in zip(far_files + mid_files, (56,) * 4 + (64,) * 4):
+        with open(os.path.join(asset_dir, filename), "rb") as asset:
+            data = asset.read()
+        assert data[:2] == b"BM", filename
+        width, height = struct.unpack_from("<ii", data, 18)
+        assert (width, height) == (128, expected_height), (filename, width, height)
+        backgrounds.append(data)
+    assert len(set(backgrounds)) == len(backgrounds), "Each parallax layer should have its own BMP art"
+
+    far_paths = [
+        "assets/bg_far.bmp", "assets/bg_forest_far.bmp",
+        "assets/bg_lava_far.bmp", "assets/bg_ice_far.bmp",
+    ]
+    mid_paths = [
+        "assets/bg_mid.bmp", "assets/bg_forest_mid.bmp",
+        "assets/bg_lava_mid.bmp", "assets/bg_ice_mid.bmp",
+    ]
+    game = new_game()
+    for idx, theme in THEME_OF_SECTOR.items():
+        game.is_endless = False
+        game._load_sector(idx, reset_hp=True)
+        assert game.far_nodes[0].texture.path == far_paths[theme], (idx, game.far_nodes[0].texture.path)
+        assert game.mid_nodes[0].texture.path == mid_paths[theme], (idx, game.mid_nodes[0].texture.path)
+        assert game.far_nodes[1].texture is game.far_nodes[0].texture
+        assert game.mid_nodes[1].texture is game.mid_nodes[0].texture
+
+    game.is_endless = True
+    for chunk in range(4):
+        game._load_sector(chunk, reset_hp=True)
+        assert game.far_nodes[0].texture.path == far_paths[chunk]
+        assert game.mid_nodes[0].texture.path == mid_paths[chunk]
+
+
+# ---------------------------------------------------------------------------
 # Endless generator: theme-matched enemies + bosses across all chunks
 # ---------------------------------------------------------------------------
 def test_endless_theme_matched_roster():

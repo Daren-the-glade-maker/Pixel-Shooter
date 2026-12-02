@@ -10,7 +10,8 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 
 ## Features
 
-- **Scrolling City Rooftops:** Leap across city chasms between brownstone brick, neon glass, and steel industrial rooftops with multi-layer parallax skylines, rooftop water towers, AC units (jump-through platforms), antennas, glowing neon signs, and extraction beacons.
+- **Theme-specific layered backgrounds:** City sectors keep their original parallax skyline; forest levels scroll tree canopies and trunks, magma levels show volcanic cones and lava seams, and ice levels use blue glacier mountains. Each world has separate far- and midground BMPs.
+- **Scrolling Rooftops:** Leap across level-specific platforms and rooftop routes with AC jump-throughs, props, beacons, and themed foreground tiles.
 - **10 Handcrafted Rooftop Sectors** (S1 Dusk Skyline → S10 Cryo Citadel — the three core sectors S1–S3 plus seven further handcrafted sectors):
   1. **S1: Dusk Skyline** — Twilight city blocks introducing Patrol Scout Bots and Hover Drones.
   2. **S2: Neon Downtown** — Taller mid-town glass towers with Auto-Turrets and Spring Hoppers.
@@ -63,12 +64,12 @@ Skyline-Strike/
   manifest.ini        # Thumby Color launcher manifest ("Skyline Strike")
   icon.bmp            # 32x32 16-bit RGB565 launcher icon
   main.py             # Entrypoint (imports engine_main first, launches SkylineGame)
-  game.py             # Core SkylineGame loop, FSM, parallax skyline, HUD & overlays
+  game.py             # Core SkylineGame loop, FSM, themed parallax backdrops, HUD & overlays
   entities.py         # Pooled FxPool, BulletPool, Player physics & scripted EnemyManager
   weapons.py          # Definitions for all 5 equippable guns
-  levels.py           # 10 handcrafted city rooftop sectors (+ endless generator)
+  levels.py           # 10 handcrafted city, forest, magma and ice sectors (+ endless generator)
   link.py             # 2P Link-cable networking (Tiny Game Engine engine_link)
-  assets/             # 61 generated BMP sprites/skies + WAV retro SFX (298.4 KB total)
+  assets/             # 67 generated BMP/SFX assets, including theme-specific parallax backgrounds (349.8 KB)
 tools/
   generate_assets.py  # Deterministic zero-dependency pixel-art BMP & WAV generator
 tests/
