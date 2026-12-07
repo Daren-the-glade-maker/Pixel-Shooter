@@ -377,16 +377,27 @@ class _MockLink:
     def is_host(self):
         return True
 
-    def send(self, data):
-        self.tx.extend(data)  # separate direction; not fed back into rx
+    def send(self, data, count=None, offset=0):
+        # Match SDK send(bytearray, count, offset) and report accepted bytes.
+        count = len(data) - offset if count is None else min(count, len(data) - offset)
+        self.tx.extend(data[offset:offset + count])  # separate direction, not looped into RX
+        return count
+
+    def clear_send(self):
+        self.tx = bytearray()
+
+    def clear_read(self):
+        self.rx = bytearray()
 
     def available(self):
         return len(self.rx)
 
-    def read(self, n):
-        out = bytes(self.rx[:n])
-        self.rx = self.rx[n:]
-        return out
+    def read_into(self, buffer, count=None, offset=0):
+        count = len(self.rx) if count is None else min(count, len(self.rx))
+        count = min(count, len(buffer) - offset)
+        buffer[offset:offset + count] = self.rx[:count]
+        self.rx = self.rx[count:]
+        return count
 
 
 def _pkt(x=10, y=20, facing=1, weapon=2, hp=3, firing=1, mode=MODE_ADVENTURE,
@@ -399,12 +410,14 @@ def test_link_packet_carries_mode_and_large_endless_chunk_seed():
     lm = LinkManager()
     lm.mock = _MockLink()
     lm.enabled = True
-    lm.mock.rx = _pkt(mode=MODE_ENDLESS, sector=300, seed=0x1234ABCD)
-    lm.sync(1, 2, 1, 3, 4, True, 300, 900, MODE_ENDLESS, 0x1234ABCD)
+    lm._was_connected = True
+    lm.mock.rx = _pkt(x=50000, y=2, mode=MODE_ENDLESS, sector=300, seed=0x1234ABCD)
+    lm.sync(50000, 2, 1, 3, 4, True, 300, 900, MODE_ENDLESS, 0x1234ABCD)
     assert lm.remote_seen is True
     assert lm.remote_mode == MODE_ENDLESS
     assert lm.remote_sector == 300
     assert lm.remote_seed == 0x1234ABCD
+    assert lm.remote_x == 50000, "Endless X must survive beyond signed 16-bit tenths"
     assert len(lm.mock.tx) == PKT_SIZE
 
 
@@ -421,16 +434,25 @@ def test_two_peer_link_packet_exchange_in_both_modes():
         def is_host(self):
             return self.host
 
-        def send(self, data):
-            self.peer.rx.extend(data)
+        def send(self, data, count, offset):
+            count = min(count, len(data) - offset)
+            self.peer.rx.extend(data[offset:offset + count])
+            return count
+
+        def clear_send(self):
+            pass
+
+        def clear_read(self):
+            self.rx = bytearray()
 
         def available(self):
             return len(self.rx)
 
-        def read(self, count):
-            data = bytes(self.rx[:count])
+        def read_into(self, buffer, count, offset=0):
+            count = min(count, len(self.rx), len(buffer) - offset)
+            buffer[offset:offset + count] = self.rx[:count]
             self.rx = self.rx[count:]
-            return data
+            return count
 
     host_ep, client_ep = Endpoint(True), Endpoint(False)
     host_ep.peer, client_ep.peer = client_ep, host_ep
@@ -438,9 +460,12 @@ def test_two_peer_link_packet_exchange_in_both_modes():
     host.mock, client.mock = host_ep, client_ep
     host.enabled = client.enabled = True
 
-    host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
-    client.sync(30, 18, -1, 2, 4, True, 0, 0, MODE_ADVENTURE, 0)
-    host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
+    # Both sides observe a fresh USB connection and clear any pre-session bytes.
+    # Repeated state frames should then complete the handshake despite either
+    # device seeing the connection slightly earlier than its peer.
+    for _ in range(3):
+        host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
+        client.sync(30, 18, -1, 2, 4, True, 0, 0, MODE_ADVENTURE, 0)
     assert host.remote_seen and client.remote_seen
     assert host.remote_x == 30 and client.remote_x == 12
     assert host.remote_mode == client.remote_mode == MODE_ADVENTURE
@@ -454,17 +479,41 @@ def test_two_peer_link_packet_exchange_in_both_modes():
     assert host.remote_seed == seed + 1 and client.remote_seed == seed
 
 
+def test_link_handles_partial_sdk_send_returns_without_packet_corruption():
+    class ShortWriteLink(_MockLink):
+        def __init__(self):
+            super().__init__(connected=True)
+            self.write_limit = 3
+            self.offsets = []
+
+        def send(self, data, count, offset):
+            sent = min(self.write_limit, count, len(data) - offset)
+            self.offsets.append(offset)
+            self.tx.extend(data[offset:offset + sent])
+            return sent
+
+    lm = LinkManager()
+    lm.mock = ShortWriteLink()
+    lm.enabled = True
+    lm._was_connected = True
+    for _ in range(10):
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        if len(lm.mock.tx) >= PKT_SIZE:
+            break
+    assert len(lm.mock.tx) == PKT_SIZE
+    assert lm.mock.tx[:2] == b"SK"
+    assert lm.mock.offsets[:4] == [0, 3, 6, 9]
+    assert lm._valid_packet(bytes(lm.mock.tx))
+    assert not lm.last_error
+
+
 def test_link_start_and_reconnect_support_older_sdk_api():
     class OlderEngineLink:
-        """Wall Racer-compatible API with no is_started/disconnected callback."""
+        """Strict API mock; the game should not require optional callbacks."""
         def __init__(self):
-            self.connected_cb = None
             self.starts = 0
             self.stops = 0
             self._conn = False
-
-        def set_connected_cb(self, cb):
-            self.connected_cb = cb
 
         def start(self):
             self.starts += 1
@@ -472,17 +521,23 @@ def test_link_start_and_reconnect_support_older_sdk_api():
         def stop(self):
             self.stops += 1
 
+        def clear_send(self):
+            pass
+
+        def clear_read(self):
+            pass
+
         def connected(self):
             return self._conn
 
-        def send(self, _data):
+        def send(self, _data, _count, _offset):
             return 0
 
         def available(self):
             return 0
 
-        def read(self, _count):
-            return None
+        def read_into(self, _buffer, _count, _offset=0):
+            return 0
 
     old_link = link_module.engine_link
     legacy = OlderEngineLink()
@@ -491,7 +546,7 @@ def test_link_start_and_reconnect_support_older_sdk_api():
         lm = LinkManager()
         lm.start()
         assert legacy.starts == 1, "start must not depend on is_started()"
-        assert legacy.connected_cb is not None
+        assert not lm.last_error
         legacy._conn = True
         lm.sync(0, 0, 1, 0, 5, False, 0, 0)
         legacy._conn = False  # Older SDK has no disconnect callback to notify us.
@@ -517,11 +572,27 @@ def test_endless_link_wait_adopts_host_world_seed():
     local_seed = g.endless_seed
     host_seed = 0x13572468
     g.link.mock.rx = _pkt(mode=MODE_ENDLESS, sector=0, seed=host_seed)
+    g.link._was_connected = True  # Packet arrives after the SDK's initial queue clear.
     g.step(1.0 / 60.0)
     assert g.state == STATE_PLAYING
     assert g.endless_seed == host_seed
     assert g.endless_seed != local_seed
     assert g._current_sec()["buildings"] == generate_endless_chunk(0, host_seed)["buildings"]
+
+
+def test_missing_link_sdk_is_reported_in_link_wait_ui():
+    original = link_module.engine_link
+    link_module.engine_link = None
+    try:
+        g = new_game()
+        g.pick_players = 1
+        g._start_new_game()
+        g.step(1.0 / 60.0)
+        assert g.state == STATE_LINK_WAIT
+        assert g.link.last_error
+        assert g.ov_title.text == "LINK API ERROR"
+    finally:
+        link_module.engine_link = original
 
 
 def test_link_requires_skyline_protocol_and_matching_mode():
@@ -532,6 +603,7 @@ def test_link_requires_skyline_protocol_and_matching_mode():
     g._start_new_game()
     assert g.state == STATE_LINK_WAIT, "USB enumeration alone must not start a Skyline session"
     g.link.mock.rx = _pkt(mode=MODE_ADVENTURE, sector=0)
+    g.link._was_connected = True
     g.step(1.0 / 60.0)
     assert g.state == STATE_LINK_WAIT
     assert g.ov_title.text == "MODE MISMATCH"
@@ -542,6 +614,7 @@ def test_link_clean_packet():
     lm = LinkManager()
     lm.mock = _MockLink()
     lm.enabled = True
+    lm._was_connected = True
     lm.mock.rx = _pkt()
     lm.sync(0, 0, 1, 0, 5, False, 0, 0)
     assert lm.remote_seen is True
@@ -552,6 +625,7 @@ def test_link_resync_garbage():
     lm = LinkManager()
     lm.mock = _MockLink()
     lm.enabled = True
+    lm._was_connected = True
     garbage = bytearray(b"\x00\x01\x02SK")  # SK appears mid-buffer
     lm.mock.rx = garbage + _pkt()
     lm.sync(0, 0, 1, 0, 5, False, 0, 0)
@@ -563,6 +637,7 @@ def test_link_fragmentation():
     lm = LinkManager()
     lm.mock = _MockLink()
     lm.enabled = True
+    lm._was_connected = True
     full = _pkt()
     lm.mock.rx = bytearray(full[:5])  # partial
     lm.sync(0, 0, 1, 0, 5, False, 0, 0)
@@ -576,6 +651,7 @@ def test_link_disconnect():
     lm = LinkManager()
     lm.mock = _MockLink(connected=True)
     lm.enabled = True
+    lm._was_connected = True
     lm.mock.rx = _pkt()
     lm.sync(0, 0, 1, 0, 5, False, 0, 0)
     assert lm.remote_seen is True
@@ -588,6 +664,7 @@ def test_link_stale():
     lm = LinkManager()
     lm.mock = _MockLink(connected=True)
     lm.enabled = True
+    lm._was_connected = True
     lm.mock.rx = _pkt()
     lm.sync(0, 0, 1, 0, 5, False, 0, 0)
     assert lm.remote_seen is True
@@ -606,6 +683,7 @@ def test_remote_hud_surfacing():
     g.link = LinkManager()
     g.link.mock = _MockLink(connected=True)
     g.link.enabled = True
+    g.link._was_connected = True
     g.link.mock.rx = _pkt(x=5, y=10, facing=1, weapon=1, hp=4, firing=0, sector=0, score=777)
     g.link.sync(0, 0, 1, 0, 5, False, 0, 0)
     g._update_remote_hud()

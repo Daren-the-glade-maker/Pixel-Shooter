@@ -327,12 +327,18 @@ class MockLink:
         self.buf = bytearray()
     def connected(self): return True
     def is_host(self): return True
-    def send(self, data): self.buf.extend(data)
+    def send(self, data, count, offset):
+        count = min(count, len(data) - offset)
+        self.buf.extend(data[offset:offset + count])
+        return count
+    def clear_send(self): self.buf = bytearray()
+    def clear_read(self): self.buf = bytearray()
     def available(self): return len(self.buf)
-    def read(self, n):
-        out = bytes(self.buf[:n])
-        self.buf = self.buf[n:]
-        return out
+    def read_into(self, buffer, count, offset=0):
+        count = min(count, len(self.buf), len(buffer) - offset)
+        buffer[offset:offset + count] = self.buf[:count]
+        self.buf = self.buf[count:]
+        return count
 g.pick_players = 1
 g.pick_mode = 0
 g.link.mock = MockLink()
@@ -467,14 +473,23 @@ class FragMock:
         self.tx = bytearray(); self.rx = bytearray(); self._conn = True
     def connected(self): return self._conn
     def is_host(self): return True
-    def send(self, d): self.tx.extend(d)
+    def send(self, data, count, offset):
+        count = min(count, len(data) - offset)
+        self.tx.extend(data[offset:offset + count])
+        return count
+    def clear_send(self): self.tx = bytearray()
+    def clear_read(self): self.rx = bytearray()
     def available(self): return len(self.rx)
-    def read(self, n):
-        out = bytes(self.rx[:n]); self.rx = self.rx[n:]; return out
-PKT = "<2shhbBBBBHHI"
+    def read_into(self, buffer, count, offset=0):
+        count = min(count, len(self.rx), len(buffer) - offset)
+        buffer[offset:offset + count] = self.rx[:count]
+        self.rx = self.rx[count:]
+        return count
+PKT = "<2siibBBBBHHI"
 g.is_2p = True
 g.link.mock = FragMock()
 g.link.enabled = True
+g.link._was_connected = True
 pkt = bytearray(struct.pack(PKT, b"SK", 100, 200, 1, 2, 3, 1, 0, 1, 4242, 0))
 # Leading garbage with no valid magic -> skipped, real packet found
 g.link.mock.rx = bytearray([9,9,9,9,9]) + pkt

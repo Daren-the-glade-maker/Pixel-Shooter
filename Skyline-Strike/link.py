@@ -1,50 +1,47 @@
+"""Small, framed Skyline Strike protocol over the Thumby Color raw USB CDC link."""
 import struct
 
 try:
     import engine_link
-except Exception:
+except Exception as exc:
     engine_link = None
+    _ENGINE_LINK_IMPORT_ERROR = str(exc)
+else:
+    _ENGINE_LINK_IMPORT_ERROR = ""
 
-# Link state packet: magic, x/y tenths, facing, weapon, HP, firing, mode,
-# 16-bit sector/chunk, score, and endless seed. This is application framing on
-# top of engine_link's raw CDC stream (which has no message boundaries).
-PKT_FMT = "<2shhbBBBBHHI"
+# Link state packet: magic, signed 32-bit x/y in tenths, facing, weapon, HP,
+# firing, mode, 16-bit sector/chunk and score, and the shared Endless seed.
+# Coordinates must be 32-bit: Endless mode's world X quickly exceeds signed
+# 16-bit tenths (~3276 px), which otherwise raised struct.error during gameplay.
+PKT_FMT = "<2siibBBBBHHI"
 PKT_SIZE = struct.calcsize(PKT_FMT)
 MODE_ADVENTURE = 0
 MODE_ENDLESS = 1
 
-# Max bytes we will buffer while waiting for a complete packet to arrive.
+# Maximum partial packet tail retained when scanning the unframed CDC byte stream.
 RX_MAX = 64
-# Number of sync() calls (frames) without a received packet before a peer is
-# considered stale (cable unplugged, peer reset, or persistent link noise).
+# Frames without a valid peer packet before the remote sprite is considered stale.
 STALE_SYNCS = 180
 
 
-# The engine fires these from inside its link task (driven by connected()/read()/
-# send()/available()), so we route them to the active manager instance.
-_link_manager = None
-
-
-def _on_link_connected():
-    if _link_manager is not None:
-        _link_manager._on_connected()
-
-
-def _on_link_disconnected():
-    if _link_manager is not None:
-        _link_manager._on_disconnected()
-
-
 class LinkManager:
+    """Own the SDK link lifecycle and packet framing for one game instance.
+
+    The SDK's connected(), available(), send(), and read_into() calls pump USB
+    host/device tasks. We deliberately poll those documented calls, as Wall Racer C
+    does, rather than depending on callback ordering or optional callback APIs.
+    """
+
     def __init__(self):
         self.enabled = False
         self.mock = None
         self._rx = bytearray()
+        self._tx = bytearray()
+        self._tx_offset = 0
         self._sync_since_rx = 0
-        self._restart_pending = False
         self._was_connected = False
         self.last_error = ""
-        # Remote peer state
+        self._last_reported_error = ""
         self.remote_x = 0.0
         self.remote_y = 24.0
         self.remote_facing = 1
@@ -57,239 +54,283 @@ class LinkManager:
         self.remote_seed = 0
         self.remote_seen = False
 
+    def _record_error(self, operation, error):
+        self.last_error = "{}: {}".format(operation, error)
+        if self.last_error != self._last_reported_error:
+            print("WARN: Skyline Strike link {}".format(self.last_error))
+            self._last_reported_error = self.last_error
+
+    def _record_success(self, operation=None):
+        # A successful unrelated call must not mask (for example) a broken
+        # read_into() method. Clear only the same operation's last failure.
+        if operation is None or self.last_error.startswith(operation):
+            self.last_error = ""
+
     def start(self):
         self.enabled = True
         self._rx = bytearray()
+        self._tx = bytearray()
+        self._tx_offset = 0
         self._sync_since_rx = 0
-        self._restart_pending = False
         self._was_connected = False
         self.remote_seen = False
-        if self.mock is not None or engine_link is None:
+        link = self._link_obj()
+        if link is None:
+            reason = _ENGINE_LINK_IMPORT_ERROR or "engine_link module is unavailable"
+            self._record_error("startup", reason)
             return
-
-        global _link_manager
-        _link_manager = self
-        # The SDK's start() is idempotent. Some shipped Thumby Color firmware
-        # predates is_started() and/or set_disconnected_cb(), so neither optional
-        # convenience API may be allowed to prevent starting discovery.
+        if self.mock is not None:
+            return
         try:
-            engine_link.set_connected_cb(_on_link_connected)
-        except Exception as e:
-            print("WARN: engine_link connected callback unavailable:", e)
-        try:
-            engine_link.set_disconnected_cb(_on_link_disconnected)
-        except Exception:
-            pass
-        try:
-            engine_link.start()
-        except Exception as e:
-            print("WARN: engine_link start failed:", e)
+            # start() is the official SDK discovery API and is safe to call again
+            # after the RP3 backend stops discovery on a cable disconnect.
+            link.start()
+            self._record_success()
+        except Exception as exc:
+            self._record_error("start()", exc)
 
     def stop(self):
         self.enabled = False
         self._rx = bytearray()
+        self._tx = bytearray()
+        self._tx_offset = 0
         self._sync_since_rx = 0
-        self._restart_pending = False
         self._was_connected = False
         self.remote_seen = False
-        if self.mock is not None or engine_link is None:
+        link = self._link_obj()
+        if link is None or self.mock is not None:
             return
-        global _link_manager
-        if _link_manager is self:
-            _link_manager = None
         try:
-            # stop() is also safe when discovery was already stopped after a cable
-            # removal, and is present on the Wall Racer-compatible SDK versions.
-            engine_link.stop()
-        except Exception:
-            pass
-
-    def _on_connected(self):
-        # Fresh link: drop any stale bytes and start receiving from a clean slate.
-        try:
-            engine_link.clear_send()
-            engine_link.clear_read()
-        except Exception:
-            pass
-        self._rx = bytearray()
-        self._sync_since_rx = 0
-        self.remote_seen = False
-
-    def _on_disconnected(self):
-        # Cable removed: clear the peer so the game hides the stale ghost sprite.
-        self._rx = bytearray()
-        self._sync_since_rx = 0
-        self.remote_seen = False
-        self._was_connected = False
-        # engine_link's RP3 backend calls stop() immediately after dispatching the
-        # disconnected callback. Restart on the next frame, after that callback stack
-        # has returned, so a cable reconnect can be discovered without restarting the
-        # game.
-        self._restart_pending = self.enabled
-
-    def is_connected(self):
-        if not self.enabled:
-            return False
-        link = self.mock if self.mock is not None else engine_link
-        if link is None:
-            return False
-        try:
-            return bool(link.connected())
-        except Exception:
-            return False
-
-    def is_host(self):
-        if self.mock is not None:
-            return self.mock.is_host()
-        if engine_link is None:
-            return True
-        try:
-            return bool(engine_link.is_host())
-        except Exception:
-            return True
+            link.stop()
+        except Exception as exc:
+            self._record_error("stop()", exc)
 
     def _link_obj(self):
         return self.mock if self.mock is not None else engine_link
 
-    def _drain_rx(self):
-        """Scan the persistent RX buffer for complete, header-aligned packets.
+    def is_connected(self):
+        if not self.enabled:
+            return False
+        link = self._link_obj()
+        if link is None:
+            return False
+        try:
+            # connected() also pumps discovery/USB tasks in the SDK.
+            connected = bool(link.connected())
+            self._record_success("connected()")
+            return connected
+        except Exception as exc:
+            self._record_error("connected()", exc)
+            return False
 
-        Because the wire has no framing beyond the 2-byte magic, we search for the
-        'SK' magic and resynchronise on it. A coincidental 'SK' inside noise is
-        rejected by `_valid_packet` and skipped, so it can't desync the stream. Any
-        bytes before a real magic are discarded, and a partial packet at the tail is
-        retained until more bytes arrive.
+    def is_host(self):
+        link = self._link_obj()
+        if link is None:
+            return False
+        try:
+            # SDK contract: is_host() is meaningful once connected.
+            result = bool(link.is_host())
+            self._record_success("is_host()")
+            return result
+        except Exception as exc:
+            self._record_error("is_host()", exc)
+            return False
 
-        Implemented with slice reassignment rather than ``del buf[slice]`` because
-        MicroPython's ``bytearray`` does not support slice deletion (only CPython
-        does), and this code must run on-device.
-        """
-        if len(self._rx) == 0:
-            return
-        while True:
-            buf = self._rx
-            idx = buf.find(b"SK")
-            if idx < 0:
-                # No header in the buffer: keep only a small tail in case a magic is
-                # starting at the very end, otherwise discard everything.
-                if len(buf) > PKT_SIZE:
-                    self._rx = buf[-(PKT_SIZE - 1):]
-                return
-            if idx + PKT_SIZE > len(buf):
-                # Header seen but the full packet has not arrived yet.
-                if len(buf) > RX_MAX:
-                    # Buffer is growing without a complete packet: drop the garbage
-                    # preceding the header and wait for the remainder.
-                    self._rx = buf[idx:]
-                return
-            candidate = bytes(buf[idx:idx + PKT_SIZE])
-            if not self._valid_packet(candidate):
-                # Coincidental 'SK' in noise: skip just the magic and keep scanning.
-                self._rx = buf[idx + 2:]
-                continue
-            self._rx = buf[idx + PKT_SIZE:]
-            self._apply(candidate)
+    @staticmethod
+    def _i32(value):
+        value = int(value)
+        if value < -2147483648:
+            return -2147483648
+        if value > 2147483647:
+            return 2147483647
+        return value
 
     @staticmethod
     def _valid_packet(pkt):
-        # Validate a candidate packet before committing to it. These constraints are
-        # always satisfied by a genuine packet produced by the game, so a stray 'SK'
-        # byte sequence in corrupted/overflowed link data is rejected as noise.
         try:
-            _, _rx, _ry, rf, rw, rhp, rfire, rmode, _rsec, _rsc, _rseed = struct.unpack(PKT_FMT, pkt)
+            _, _x, _y, facing, weapon, hp, firing, mode, _sector, _score, _seed = struct.unpack(PKT_FMT, pkt)
         except Exception:
             return False
-        return (rf in (1, -1) and 0 <= rw <= 4 and rfire in (0, 1)
-                and rmode in (MODE_ADVENTURE, MODE_ENDLESS) and 0 <= rhp <= 255)
+        return (facing in (1, -1) and 0 <= weapon <= 4 and hp <= 255
+                and firing in (0, 1) and mode in (MODE_ADVENTURE, MODE_ENDLESS))
 
     def _apply(self, pkt):
         try:
-            _, rx, ry, rf, rw, rhp, rfire, rmode, rsec, rsc, rseed = struct.unpack(PKT_FMT, pkt)
-        except Exception:
+            _, x, y, facing, weapon, hp, firing, mode, sector, score, seed = struct.unpack(PKT_FMT, pkt)
+        except Exception as exc:
+            self._record_error("packet decode", exc)
             return
-        self.remote_x = rx * 0.1
-        self.remote_y = ry * 0.1
-        self.remote_facing = rf
-        self.remote_weapon = rw
-        self.remote_hp = rhp
-        self.remote_firing = bool(rfire)
-        self.remote_mode = rmode
-        self.remote_sector = rsec
-        self.remote_score = rsc
-        self.remote_seed = rseed
+        self.remote_x = x * 0.1
+        self.remote_y = y * 0.1
+        self.remote_facing = facing
+        self.remote_weapon = weapon
+        self.remote_hp = hp
+        self.remote_firing = bool(firing)
+        self.remote_mode = mode
+        self.remote_sector = sector
+        self.remote_score = score
+        self.remote_seed = seed
         self.remote_seen = True
         self._sync_since_rx = 0
+
+    def _drain_rx(self):
+        """Resynchronize on valid packet magic while retaining incomplete tails."""
+        while self._rx:
+            buf = self._rx
+            idx = buf.find(b"SK")
+            if idx < 0:
+                # Keep a possible first byte of the next packet header.
+                self._rx = buf[-1:] if buf[-1:] == b"S" else bytearray()
+                return
+            if idx:
+                self._rx = buf[idx:]
+                buf = self._rx
+            if len(buf) < PKT_SIZE:
+                if len(buf) > RX_MAX:
+                    self._rx = buf[:PKT_SIZE - 1]
+                return
+            candidate = bytes(buf[:PKT_SIZE])
+            if not self._valid_packet(candidate):
+                # Skip one byte, not the whole magic; nested/overlapping headers
+                # can occur inside corrupted CDC data.
+                self._rx = buf[1:]
+                continue
+            self._rx = buf[PKT_SIZE:]
+            self._apply(candidate)
+
+    def _send_packet(self, link, connected, packet):
+        if not connected:
+            self._tx = bytearray()
+            self._tx_offset = 0
+            return
+        # If no bytes of an old snapshot escaped, it is safe to replace with the
+        # latest state. Once partially written, finish that frame before starting a
+        # new one so the CDC byte stream can never contain interleaved packets.
+        if self._tx_offset == 0 or self._tx_offset >= len(self._tx):
+            self._tx = packet
+            self._tx_offset = 0
+        remaining = len(self._tx) - self._tx_offset
+        if remaining <= 0:
+            return
+        try:
+            # The official send API accepts bytearray, count, offset and returns the
+            # number of bytes actually accepted (which may be a short write).
+            sent = link.send(self._tx, remaining, self._tx_offset)
+            if sent is None:
+                sent = 0
+            sent = int(sent)
+            if sent < 0 or sent > remaining:
+                raise ValueError("send() returned invalid byte count {}".format(sent))
+            self._tx_offset += sent
+            if self._tx_offset >= len(self._tx):
+                self._tx = bytearray()
+                self._tx_offset = 0
+            self._record_success("send()")
+        except Exception as exc:
+            self._record_error("send()", exc)
+
+    def _receive(self, link):
+        try:
+            available = int(link.available())
+            if available <= 0:
+                return
+            # Wall Racer C uses this same SDK contract: a preallocated bytearray and
+            # read_into(buffer, count). It avoids per-frame return-buffer allocation.
+            buffer = bytearray(available)
+            count = int(link.read_into(buffer, available))
+            if count < 0 or count > available:
+                raise ValueError("read_into() returned invalid byte count {}".format(count))
+            if count:
+                self._rx.extend(buffer[:count])
+                self._drain_rx()
+            self._record_success("available()/read_into()")
+        except Exception as exc:
+            self._record_error("available()/read_into()", exc)
 
     def sync(self, px, py, facing, weapon_idx, hp, firing, sector_idx, score,
              mode=MODE_ADVENTURE, seed=0):
         if not self.enabled:
             return
-        if self._restart_pending:
-            self._restart_pending = False
-            self.start()
         link = self._link_obj()
         if link is None:
+            reason = _ENGINE_LINK_IMPORT_ERROR or "engine_link module is unavailable"
+            self._record_error("sync", reason)
             return
+
+        try:
+            packet = bytearray(struct.pack(
+                PKT_FMT,
+                b"SK",
+                self._i32(px * 10.0),
+                self._i32(py * 10.0),
+                1 if facing >= 0 else -1,
+                max(0, min(4, int(weapon_idx))),
+                max(0, min(255, int(hp))),
+                1 if firing else 0,
+                MODE_ENDLESS if mode == MODE_ENDLESS else MODE_ADVENTURE,
+                max(0, min(65535, int(sector_idx))),
+                max(0, min(65535, int(score))),
+                int(seed) & 0xFFFFFFFF,
+            ))
+        except Exception as exc:
+            self._record_error("packet encode", exc)
+            return
+
+        # A disconnect is detected from the SDK's polling API; its RP3 backend
+        # stops discovery as part of disconnect processing. Restart it once, after
+        # connected() returns from that processing, not on every wait-state frame.
         connected = self.is_connected()
-        if self._restart_pending or (self._was_connected and not connected):
-            # Some older SDK builds do not expose set_disconnected_cb(); detect a
-            # lost connection from the polling path and restart discovery here.
-            self._restart_pending = False
-            self.start()
-            connected = self.is_connected()
+        if connected and not self._was_connected:
+            self._rx = bytearray()
+            self._tx = bytearray()
+            self._tx_offset = 0
+            self._sync_since_rx = 0
+            self.remote_seen = False
+            try:
+                link.clear_send()
+                link.clear_read()
+                self._record_success("clear_send()/clear_read()")
+            except Exception as exc:
+                self._record_error("clear_send()/clear_read()", exc)
+        elif not connected and self._was_connected:
+            self._rx = bytearray()
+            self._tx = bytearray()
+            self._tx_offset = 0
+            self.remote_seen = False
+            self._sync_since_rx = 0
+            if self.mock is None:
+                try:
+                    link.start()
+                    self._record_success()
+                except Exception as exc:
+                    self._record_error("restart after disconnect", exc)
         self._was_connected = connected
 
-        # --- Transmit (best effort). pkt must be a bytearray for engine_link.send(). ---
-        pkt = bytearray(struct.pack(
-            PKT_FMT,
-            b"SK",
-            int(px * 10.0),
-            int(py * 10.0),
-            1 if facing >= 0 else -1,
-            weapon_idx & 0xFF,
-            max(0, min(255, int(hp))),
-            1 if firing else 0,
-            MODE_ENDLESS if mode == MODE_ENDLESS else MODE_ADVENTURE,
-            max(0, min(65535, int(sector_idx))),
-            max(0, min(65535, int(score))),
-            int(seed) & 0xFFFFFFFF,
-        ))
-        try:
-            if connected:
-                link.send(pkt)
-        except Exception as e:
-            if self.last_error != str(e):
-                print("WARN: engine_link send failed:", e)
-                self.last_error = str(e)
-
-        # --- Receive: drain everything currently available into our buffer. ---
-        try:
-            avail = link.available()
-        except Exception:
-            avail = 0
-        if avail > 0:
-            try:
-                data = link.read(avail)
-            except Exception:
-                data = None
-            if data:
-                self._rx.extend(bytes(data))
-        self._drain_rx()
-
-        # --- Connection / freshness tracking. ---
-        was_connected = self._was_connected
-        connected = self.is_connected()
-        if not connected:
-            # Cable unplugged (or never connected): the peer is gone, drop its state.
-            if was_connected:
-                self._restart_pending = True
+        self._send_packet(link, connected, packet)
+        # connected() and send() pump SDK tasks. Only drain the data ring once the
+        # USB CDC link is connected; pre-link bytes must not be mistaken for a peer.
+        if connected:
+            self._receive(link)
+        still_connected = self.is_connected()
+        if not still_connected:
+            if self._was_connected:
+                self.remote_seen = False
+                self._rx = bytearray()
+                self._tx = bytearray()
+                self._tx_offset = 0
+                self._sync_since_rx = 0
+                if self.mock is None:
+                    try:
+                        # connected() has finished SDK disconnect handling; the RP3
+                        # backend has stopped discovery and is safe to restart now.
+                        link.start()
+                        self._record_success()
+                    except Exception as exc:
+                        self._record_error("restart after disconnect", exc)
             self._was_connected = False
-            self.remote_seen = False
-            self._rx = bytearray()
         else:
             self._was_connected = True
-            self._sync_since_rx += 1
-            if self._sync_since_rx > STALE_SYNCS:
-                # Peer stopped sending (reset, out of range, link noise): mark stale
-                # so the game hides the frozen remote sprite.
-                self.remote_seen = False
+            if self.remote_seen:
+                self._sync_since_rx += 1
+                if self._sync_since_rx > STALE_SYNCS:
+                    self.remote_seen = False
