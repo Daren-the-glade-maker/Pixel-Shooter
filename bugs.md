@@ -86,11 +86,11 @@ The original improvements and the additional findings below are each ordered app
 
 These findings refer to GitHub `main` at commit `45322232d819aa1d217f2ac73d71e41c1b84c661`, not the older checkout on this branch. Paths and line numbers below are from that revision. Checks noted below used CPython or API stubs; two-device hardware behavior has not been verified.
 
-## 14. Link sends the wrong buffer type, silently preventing synchronization
+## 14. Link send buffer/API contract
 
-- **Paths:** `Skyline-Strike/link.py:73–107`; `tests/run_stress_tests.mjs:320–344`
-- **Problem:** `struct.pack()` produces `bytes`, but the official Tiny Game Engine's `engine_link.send()` requires a `bytearray` and raises on other types ([upstream implementation](https://github.com/TinyCircuits/TinyCircuits-Tiny-Game-Engine/blob/main/src/link/engine_link_module.c)). The exception is swallowed before the receive loop runs, so two real devices cannot exchange state. The loopback mock accepts `bytes` and misses this mismatch.
-- **Improvement:** Send a `bytearray`, expose communication errors, and test against an API-faithful mock and two devices. Confirmed with a strict local API stub; the hardware test remains outstanding.
+- **Status:** Fixed in the Skyline Strike link protocol follow-up.
+- **Details:** The Tiny Game Engine requires `send(bytearray, count, offset)` and returns the actual bytes accepted. Skyline Strike now sends a `bytearray`, resumes partial writes without interleaving packet frames, surfaces SDK exceptions, and uses an API-faithful mock in regression tests. See [`engine_link_module.c`](https://github.com/TinyCircuits/TinyCircuits-Tiny-Game-Engine/blob/main/src/link/engine_link_module.c).
+- **Validation limitation:** Simulator and strict-mock coverage do not replace testing with two physical Thumby Color devices.
 
 ## 15. Endless beacon coordinates are swapped, blocking progression
 
@@ -110,11 +110,11 @@ These findings refer to GitHub `main` at commit `45322232d819aa1d217f2ac73d71e41
 - **Problem:** Each device updates its own enemies and bullets against only its local player. Received position is used to draw a remote sprite, while received firing, weapon, HP and score do not drive combat or a shared world. Consequently one player's shots do not damage the other device's enemies, and enemy deaths, pickups and player outcomes can diverge. Advancing sectors only copies the higher index, not the world state.
 - **Improvement:** Define authoritative/shared gameplay semantics and synchronize the necessary events or state; add a two-peer test covering shots, kills, damage, pickups and progression.
 
-## 18. Link packet stream cannot recover from partial sends or lost bytes
+## 18. Link packet framing and partial I/O
 
-- **Paths:** `Skyline-Strike/link.py:91–107`; `tests/run_stress_tests.mjs:325–335`
-- **Problem:** The sender ignores the byte count returned by `send()`. The receiver consumes fixed-size blocks and discards any block without the `SK` header, without searching for the next header. A partial send or overwritten/lost byte can permanently misalign subsequent packets. The mock always accepts the full packet and never introduces fragmentation or loss.
-- **Improvement:** Handle partial writes, buffer input and resynchronize on packet boundaries, with suitable validation and tests for fragmentation, loss and reconnects.
+- **Status:** Fixed in the Skyline Strike link protocol follow-up.
+- **Details:** Transmit now honors `send()`'s returned count and resumes short writes at the supplied offset. Receive uses the SDK's documented `read_into(bytearray, count)` API, buffers fragments, and scans for a valid `SK` frame after leading garbage. Regression coverage exercises short writes, fragmented packets, resynchronization, and cable disconnect/reconnect handling.
+- **Validation limitation:** Two-device physical USB-C validation remains outstanding.
 
 ## 19. Disconnection leaves a stale remote player onscreen
 

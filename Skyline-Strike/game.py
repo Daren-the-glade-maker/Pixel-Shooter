@@ -804,7 +804,17 @@ class SkylineGame:
                 self.endless_seed,
             )
             local_mode = MODE_ENDLESS if self.is_endless else MODE_ADVENTURE
-            if self.link.remote_seen and self.link.remote_mode != local_mode:
+            if self.link.last_error:
+                if self.ov_title.text != "LINK API ERROR":
+                    self._show_overlay(
+                        "LINK API ERROR",
+                        "SDK CALL FAILED",
+                        "CHECK GAME BUILD",
+                        "RESTART DEVICE",
+                        "B: PLAY 1P SOLO",
+                        COL_OV_WARN,
+                    )
+            elif self.link.remote_seen and self.link.remote_mode != local_mode:
                 if not self._link_mode_mismatch:
                     self._show_overlay(
                         "MODE MISMATCH",
