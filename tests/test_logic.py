@@ -460,9 +460,9 @@ def test_two_peer_link_packet_exchange_in_both_modes():
     host.mock, client.mock = host_ep, client_ep
     host.enabled = client.enabled = True
 
-    # Both sides observe a fresh USB connection and clear any pre-session bytes.
-    # Repeated state frames should then complete the handshake despite either
-    # device seeing the connection slightly earlier than its peer.
+    # Both sides start disconnected and discover the peer while the repeated
+    # link poll loop runs, clearing any bytes left from before this session.
+    # Repeated state frames complete the handshake despite asymmetric timing.
     for _ in range(3):
         host.sync(12, 24, 1, 0, 5, False, 0, 0, MODE_ADVENTURE, 0)
         client.sync(30, 18, -1, 2, 4, True, 0, 0, MODE_ADVENTURE, 0)
@@ -477,6 +477,27 @@ def test_two_peer_link_packet_exchange_in_both_modes():
     assert host.remote_mode == client.remote_mode == MODE_ENDLESS
     assert host.remote_sector == client.remote_sector == 37
     assert host.remote_seed == seed + 1 and client.remote_seed == seed
+
+
+def test_link_discovery_polls_until_usb_role_enumerates():
+    from link import DISCOVERY_POLLS_PER_SYNC
+
+    class DelayedPeer(_MockLink):
+        def __init__(self):
+            super().__init__(connected=False)
+            self.polls = 0
+
+        def connected(self):
+            self.polls += 1
+            return self.polls >= 9
+
+    lm = LinkManager()
+    lm.mock = DelayedPeer()
+    lm.start()
+    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+    assert lm.mock.polls >= 9, "must keep pumping discovery within a sync call"
+    assert lm.discovery_polls >= 9
+    assert lm._was_connected
 
 
 def test_link_handles_partial_sdk_send_returns_without_packet_corruption():
