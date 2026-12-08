@@ -658,9 +658,9 @@ class SkylineGame:
             self.state = STATE_LINK_WAIT
             self._show_overlay(
                 "2P LINK CABLE",
+                "SEARCHING FOR P2",
                 "SAME MODE BOTH",
-                "CONNECT USB-C",
-                "WAITING FOR P2",
+                "USB-C LINK CABLE",
                 "B: PLAY 1P SOLO",
                 COL_OV_TITLE,
             )
@@ -840,9 +840,9 @@ class SkylineGame:
                 self._link_mode_mismatch = False
                 self._show_overlay(
                     "2P LINK CABLE",
+                    "SEARCHING FOR P2",
                     "SAME MODE BOTH",
-                    "CONNECT USB-C",
-                    "WAITING FOR P2",
+                    "USB-C LINK CABLE",
                     "B: PLAY 1P SOLO",
                     COL_OV_TITLE,
                 )

@@ -22,6 +22,10 @@ MODE_ENDLESS = 1
 RX_MAX = 64
 # Frames without a valid peer packet before the remote sprite is considered stale.
 STALE_SYNCS = 180
+# SDK role discovery uses a counter advanced only by engine_link task polling.
+# Poll many times per rendered wait frame: a normal 60 Hz game loop alone can
+# take minutes for its 75k-175k device/host role window to elapse.
+DISCOVERY_POLLS_PER_SYNC = 48
 
 
 class LinkManager:
@@ -40,6 +44,7 @@ class LinkManager:
         self._tx_offset = 0
         self._sync_since_rx = 0
         self._was_connected = False
+        self.discovery_polls = 0
         self.last_error = ""
         self._last_reported_error = ""
         self.remote_x = 0.0
@@ -279,7 +284,19 @@ class LinkManager:
         # A disconnect is detected from the SDK's polling API; its RP3 backend
         # stops discovery as part of disconnect processing. Restart it once, after
         # connected() returns from that processing, not on every wait-state frame.
-        connected = self.is_connected()
+        connected = False
+        if not self._was_connected:
+            # Each connected() call pumps engine_link_module_task(), which advances
+            # the SDK's randomized USB host/device role discovery. Poll more often
+            # during acquisition than a 60 Hz render loop can, and stop immediately
+            # when either side of the link enumerates.
+            for _ in range(DISCOVERY_POLLS_PER_SYNC):
+                connected = self.is_connected()
+                self.discovery_polls += 1
+                if connected:
+                    break
+        else:
+            connected = self.is_connected()
         if connected and not self._was_connected:
             self._rx = bytearray()
             self._tx = bytearray()
