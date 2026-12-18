@@ -362,6 +362,39 @@ def test_pool_keeps_ownership():
     assert sum(1 for b in pool2.items if b.active) == 18
 
 
+def test_bullets_despawn_after_off_camera():
+    # Bullets must despawn once they have spent 0.1s outside the visible viewport,
+    # but survive a brief clip off-screen and reset their timer on return. The
+    # viewport is passed explicitly (cam +/- margin) so the behavior is testable
+    # without the camera; the game wires the real camera rect into update().
+    pool = BulletPool(8)
+    b = pool.spawn(50, 50, 0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    # In-viewport: must never despawn.
+    for _ in range(10):
+        pool.update(1 / 60.0, [], None, 0.0, 100.0, 0.0, 100.0)
+    assert b.active is True
+    # Shove it far off to the left and step just under 0.1s.
+    b.x = -200.0
+    for _ in range(5):  # ~0.083s < 0.1s
+        pool.update(1 / 60.0, [], None, 0.0, 100.0, 0.0, 100.0)
+    assert b.active is True, "bullet must survive just under 0.1s off-camera"
+    # Cross the 0.1s threshold -> despawn.
+    for _ in range(4):  # total ~0.15s > 0.1s
+        pool.update(1 / 60.0, [], None, 0.0, 100.0, 0.0, 100.0)
+    assert b.active is False, "bullet must despawn after 0.1s off-camera"
+    # A bullet travelling THROUGH the viewport must not despawn.
+    b2 = pool.spawn(50, 50, -50.0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    for _ in range(10):
+        pool.update(1 / 60.0, [], None, 0.0, 100.0, 0.0, 100.0)
+    assert b2.active is True, "bullet moving through the viewport must not despawn"
+    # With no viewport supplied the legacy behavior (no off-camera despawn) holds.
+    b3 = pool.spawn(50, 50, 0, 0, 3, 3, Color(), 1, 5.0, from_player=True)
+    b3.x = -9999.0
+    for _ in range(20):
+        pool.update(1 / 60.0, [], None)
+    assert b3.active is True, "without a viewport arg bullets must not despawn off-camera"
+
+
 # ---------------------------------------------------------------------------
 # #9 / #10 Link: resync on garbage, survive fragmentation, detect disconnect/stale
 # ---------------------------------------------------------------------------
@@ -479,25 +512,115 @@ def test_two_peer_link_packet_exchange_in_both_modes():
     assert host.remote_seed == seed + 1 and client.remote_seed == seed
 
 
-def test_link_discovery_polls_until_usb_role_enumerates():
-    from link import DISCOVERY_POLLS_PER_SYNC
+def test_link_establishes_connection_like_wall_racer():
+    # Connection establishment mirrors Wall Racer C: the SDK's USB host/device
+    # role flip enumerates the peer while engine.tick() pumps the link task, and a
+    # connected() callback brings the link up the moment that happens. We NO
+    # LONGER busy-poll connected() dozens of times per frame -- a single
+    # connected() check per rendered frame (plus the per-call SDK task pump) is
+    # enough, because the role flip is driven by the SDK, not by our polling.
 
-    class DelayedPeer(_MockLink):
+    # --- Newer SDK exposes callbacks: connection arrives via the callback ---
+    class CbSdk:
+        def __init__(self):
+            self.cb = None
+            self.dcb = None
+            self.starts = 0
+            self._conn = False
+            self.tx = bytearray()
+            self._feed = bytearray()  # bytes the wire delivers to us (inbound)
+
+        def set_connected_cb(self, cb):
+            self.cb = cb
+
+        def set_disconnected_cb(self, cb):
+            self.dcb = cb
+
+        def start(self):
+            self.starts += 1
+
+        def stop(self):
+            pass
+
+        def clear_send(self):
+            self.tx = bytearray()
+
+        def clear_read(self):
+            self._feed = bytearray()
+
+        def connected(self):
+            return self._conn
+
+        def is_host(self):
+            return True
+
+        def send(self, data, count, offset):
+            count = min(count, len(data) - offset)
+            self.tx.extend(data[offset:offset + count])
+            return count
+
+        def available(self):
+            return len(self._feed)
+
+        def read_into(self, buffer, count, offset=0):
+            count = min(count, len(self._feed), len(buffer) - offset)
+            buffer[offset:offset + count] = self._feed[:count]
+            self._feed = self._feed[count:]
+            return count
+
+    old_link = link_module.engine_link
+    sdk = CbSdk()
+    link_module.engine_link = sdk
+    try:
+        lm = LinkManager()
+        lm.start()
+        assert sdk.starts == 1, "engine_link.start() must be called exactly once"
+        assert sdk.cb is not None, "must register the connected callback like Wall Racer C"
+        # Not connected until the SDK fires the callback on enumeration.
+        assert lm.is_connected() is False
+        # Bytes that arrived before enumeration are discarded by the connected
+        # callback, exactly like Wall Racer C's clear_send()/clear_read().
+        sdk._feed = b"\x00\x01\x02"
+        sdk._conn = True
+        sdk.cb()  # engine_link_module_task fires the connected callback
+        assert lm.is_connected() is True
+        assert sdk._feed == b"", "connected callback must clear pre-enumeration bytes"
+        # First frame after connect: rising edge clears buffers, we transmit, but
+        # the peer hasn't answered yet (no inbound data yet).
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert lm.remote_seen is False
+        # The wire answers on a later frame; with no rising edge this frame the
+        # buffered packet survives and is parsed.
+        sdk._feed = _pkt()
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert lm.remote_seen is True
+        # Unplug: the disconnect callback must restart discovery exactly once.
+        sdk.dcb()
+        assert lm.is_connected() is False
+        assert sdk.starts == 2, "disconnect callback must restart discovery after unplug"
+    finally:
+        link_module.engine_link = old_link
+
+    # --- Older SDK (no callbacks): a single connected() poll per frame suffices ---
+    class PollingSdk(_MockLink):
         def __init__(self):
             super().__init__(connected=False)
             self.polls = 0
 
         def connected(self):
             self.polls += 1
-            return self.polls >= 9
+            return self.polls >= 3  # enumerates after a few frames
 
-    lm = LinkManager()
-    lm.mock = DelayedPeer()
-    lm.start()
-    lm.sync(0, 0, 1, 0, 5, False, 0, 0)
-    assert lm.mock.polls >= 9, "must keep pumping discovery within a sync call"
-    assert lm.discovery_polls >= 9
-    assert lm._was_connected
+    lm2 = LinkManager()
+    lm2.mock = PollingSdk()
+    lm2.start()  # start() itself polls connected() once (poll #1, not yet up)
+    lm2.sync(0, 0, 1, 0, 5, False, 0, 0)  # poll #2 -> still acquiring
+    lm2.sync(0, 0, 1, 0, 5, False, 0, 0)  # poll #3 -> enumerates this frame (rising edge clears rx)
+    lm2.mock.rx = _pkt()                   # peer packet arrives after enumeration
+    lm2.sync(0, 0, 1, 0, 5, False, 0, 0)   # poll #4 -> reads the buffered packet
+    assert lm2.remote_seen is True
+    # Exactly one connected() poll per sync -- no aggressive 48x burst.
+    assert lm2.mock.polls == 4, "exactly one connected() poll per sync (no aggressive 48x burst)"
 
 
 def test_link_handles_partial_sdk_send_returns_without_packet_corruption():
