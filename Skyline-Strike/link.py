@@ -1,4 +1,24 @@
-"""Small, framed Skyline Strike protocol over the Thumby Color raw USB CDC link."""
+"""Small, framed Skyline Strike protocol over the Thumby Color raw USB CDC link.
+
+Connection establishment mirrors Wall Racer C (the TinyCircuits Thumby Color
+arcade game library):
+
+  * Register engine_link.set_connected_cb / set_disconnected_cb.
+  * Call engine_link.start() ONCE.
+  * Let the SDK's USB host/device role flip discover the peer. engine.tick()
+    (and every engine_link SDK call -- connected()/send()/available()) pumps
+    that discovery task, so a SINGLE connected() check per rendered frame is
+    enough to see the peer enumerate. Aggressive busy-polling of connected()
+    does NOT speed this up and was removed.
+  * On the connected callback, clear the CDC send/receive buffers -- exactly like
+    Wall Racer C's connected() callback -- so stray bytes that arrived before
+    USB enumeration can never corrupt the first Skyline Strike packet.
+
+Role (host/client) is read from engine_link.is_host() once connected, matching
+Wall Racer C. The fixed 18-byte "SK" packet is the application-level handshake
+that confirms the peer is running Skyline Strike (a bare CDC/USB device can make
+engine_link report connected without speaking our protocol).
+"""
 import struct
 
 try:
@@ -22,18 +42,14 @@ MODE_ENDLESS = 1
 RX_MAX = 64
 # Frames without a valid peer packet before the remote sprite is considered stale.
 STALE_SYNCS = 180
-# SDK role discovery uses a counter advanced only by engine_link task polling.
-# Poll many times per rendered wait frame: a normal 60 Hz game loop alone can
-# take minutes for its 75k-175k device/host role window to elapse.
-DISCOVERY_POLLS_PER_SYNC = 48
 
 
 class LinkManager:
     """Own the SDK link lifecycle and packet framing for one game instance.
 
-    The SDK's connected(), available(), send(), and read_into() calls pump USB
-    host/device tasks. We deliberately poll those documented calls, as Wall Racer C
-    does, rather than depending on callback ordering or optional callback APIs.
+    Mirrors Wall Racer C: register connect/disconnect callbacks, start discovery
+    once, and rely on engine.tick() (which pumps the SDK's USB task) to bring the
+    peer up. We no longer busy-poll connected() in a tight inner loop.
     """
 
     def __init__(self):
@@ -42,9 +58,13 @@ class LinkManager:
         self._rx = bytearray()
         self._tx = bytearray()
         self._tx_offset = 0
-        self._sync_since_rx = 0
         self._was_connected = False
-        self.discovery_polls = 0
+        # Event flags driven by the SDK's connected/disconnected callbacks. These
+        # are authoritative when the SDK exposes callbacks (newer firmware); when
+        # it does not, the per-frame connected() poll mirrors them (see
+        # is_connected()).
+        self._connected_evt = False
+        self._has_callbacks = False
         self.last_error = ""
         self._last_reported_error = ""
         self.remote_x = 0.0
@@ -58,11 +78,12 @@ class LinkManager:
         self.remote_score = 0
         self.remote_seed = 0
         self.remote_seen = False
+        self._sync_since_rx = 0
 
     def _record_error(self, operation, error):
-        self.last_error = "{}: {}".format(operation, error)
+        self.last_error = "{0}: {1}".format(operation, error)
         if self.last_error != self._last_reported_error:
-            print("WARN: Skyline Strike link {}".format(self.last_error))
+            print("WARN: Skyline Strike link {0}".format(self.last_error))
             self._last_reported_error = self.last_error
 
     def _record_success(self, operation=None):
@@ -76,8 +97,8 @@ class LinkManager:
         self._rx = bytearray()
         self._tx = bytearray()
         self._tx_offset = 0
-        self._sync_since_rx = 0
         self._was_connected = False
+        self._connected_evt = False
         self.remote_seen = False
         link = self._link_obj()
         if link is None:
@@ -85,10 +106,23 @@ class LinkManager:
             self._record_error("startup", reason)
             return
         if self.mock is not None:
+            # Tests inject a mock with no real SDK callbacks. Seed the connection
+            # event from the mock's reported state, mirroring Wall Racer C's
+            # connected() callback that runs the moment USB enumerates.
+            self._connected_evt = bool(link.connected())
             return
         try:
-            # start() is the official SDK discovery API and is safe to call again
-            # after the RP3 backend stops discovery on a cable disconnect.
+            # Register the connect/disconnect callbacks and start discovery ONCE.
+            # The SDK flips USB host/device roles as engine.tick() pumps its task
+            # until the two units are opposite and the link enumerates.
+            self._has_callbacks = (
+                hasattr(link, "set_connected_cb")
+                and hasattr(link, "set_disconnected_cb")
+            )
+            if hasattr(link, "set_connected_cb"):
+                link.set_connected_cb(self._on_connected)
+            if hasattr(link, "set_disconnected_cb"):
+                link.set_disconnected_cb(self._on_disconnected)
             link.start()
             self._record_success()
         except Exception as exc:
@@ -99,16 +133,66 @@ class LinkManager:
         self._rx = bytearray()
         self._tx = bytearray()
         self._tx_offset = 0
-        self._sync_since_rx = 0
         self._was_connected = False
+        self._connected_evt = False
         self.remote_seen = False
         link = self._link_obj()
         if link is None or self.mock is not None:
             return
         try:
+            # Drop our callbacks so a late disconnect event can't re-trigger them
+            # after we've stopped, then return the unit to a plain USB device.
+            if hasattr(link, "set_connected_cb"):
+                try:
+                    link.set_connected_cb(None)
+                except Exception:
+                    pass
+            if hasattr(link, "set_disconnected_cb"):
+                try:
+                    link.set_disconnected_cb(None)
+                except Exception:
+                    pass
             link.stop()
         except Exception as exc:
             self._record_error("stop()", exc)
+
+    def _on_connected(self):
+        # Fired by engine_link_module_task() the instant USB enumeration completes.
+        # Mirror Wall Racer C's connected() callback: drop any bytes that arrived
+        # before the link was up and reset our framing state for a clean Skyline
+        # Strike session.
+        self._connected_evt = True
+        link = self._link_obj()
+        if link is not None:
+            try:
+                link.clear_send()
+                link.clear_read()
+            except Exception:
+                pass
+        self._rx = bytearray()
+        self._tx = bytearray()
+        self._tx_offset = 0
+        self.remote_seen = False
+
+    def _on_disconnected(self):
+        # Fired when the cable is unplugged. Reset framing and, on real hardware,
+        # restart discovery once (the SDK contract: start() must be called again
+        # after a sensed disconnect). Guarded by self.enabled so a late callback
+        # after stop() cannot re-begin discovery.
+        self._connected_evt = False
+        self.remote_seen = False
+        self._rx = bytearray()
+        self._tx = bytearray()
+        self._tx_offset = 0
+        if not self.enabled:
+            return
+        link = self._link_obj()
+        if link is not None and self.mock is None:
+            try:
+                link.start()
+                self._record_success()
+            except Exception as exc:
+                self._record_error("restart after disconnect", exc)
 
     def _link_obj(self):
         return self.mock if self.mock is not None else engine_link
@@ -120,20 +204,24 @@ class LinkManager:
         if link is None:
             return False
         try:
-            # connected() also pumps discovery/USB tasks in the SDK.
-            connected = bool(link.connected())
+            # Calling connected() pumps engine_link_module_task(), which fires the
+            # connect/disconnect callbacks. With callbacks present those callbacks
+            # are authoritative; without them this poll is the only signal.
+            polled = bool(link.connected())
             self._record_success("connected()")
-            return connected
         except Exception as exc:
             self._record_error("connected()", exc)
             return False
+        if self._has_callbacks:
+            return self._connected_evt
+        self._connected_evt = polled
+        return polled
 
     def is_host(self):
         link = self._link_obj()
         if link is None:
             return False
         try:
-            # SDK contract: is_host() is meaningful once connected.
             result = bool(link.is_host())
             self._record_success("is_host()")
             return result
@@ -153,7 +241,7 @@ class LinkManager:
     @staticmethod
     def _valid_packet(pkt):
         try:
-            _, _x, _y, facing, weapon, hp, firing, mode, _sector, _score, _seed = struct.unpack(PKT_FMT, pkt)
+            (_, _x, _y, facing, weapon, hp, firing, mode, _sector, _score, _seed) = struct.unpack(PKT_FMT, pkt)
         except Exception:
             return False
         return (facing in (1, -1) and 0 <= weapon <= 4 and hp <= 255
@@ -161,7 +249,7 @@ class LinkManager:
 
     def _apply(self, pkt):
         try:
-            _, x, y, facing, weapon, hp, firing, mode, sector, score, seed = struct.unpack(PKT_FMT, pkt)
+            (_, x, y, facing, weapon, hp, firing, mode, sector, score, seed) = struct.unpack(PKT_FMT, pkt)
         except Exception as exc:
             self._record_error("packet decode", exc)
             return
@@ -225,7 +313,7 @@ class LinkManager:
                 sent = 0
             sent = int(sent)
             if sent < 0 or sent > remaining:
-                raise ValueError("send() returned invalid byte count {}".format(sent))
+                raise ValueError("send() returned invalid byte count {0}".format(sent))
             self._tx_offset += sent
             if self._tx_offset >= len(self._tx):
                 self._tx = bytearray()
@@ -239,12 +327,13 @@ class LinkManager:
             available = int(link.available())
             if available <= 0:
                 return
-            # Wall Racer C uses this same SDK contract: a preallocated bytearray and
-            # read_into(buffer, count). It avoids per-frame return-buffer allocation.
+            # Wall Racer C uses this same SDK contract: a preallocated bytearray
+            # and read_into(buffer, count). It avoids per-frame return-buffer
+            # allocation.
             buffer = bytearray(available)
             count = int(link.read_into(buffer, available))
             if count < 0 or count > available:
-                raise ValueError("read_into() returned invalid byte count {}".format(count))
+                raise ValueError("read_into() returned invalid byte count {0}".format(count))
             if count:
                 self._rx.extend(buffer[:count])
                 self._drain_rx()
@@ -281,73 +370,29 @@ class LinkManager:
             self._record_error("packet encode", exc)
             return
 
-        # A disconnect is detected from the SDK's polling API; its RP3 backend
-        # stops discovery as part of disconnect processing. Restart it once, after
-        # connected() returns from that processing, not on every wait-state frame.
-        connected = False
-        if not self._was_connected:
-            # Each connected() call pumps engine_link_module_task(), which advances
-            # the SDK's randomized USB host/device role discovery. Poll more often
-            # during acquisition than a 60 Hz render loop can, and stop immediately
-            # when either side of the link enumerates.
-            for _ in range(DISCOVERY_POLLS_PER_SYNC):
-                connected = self.is_connected()
-                self.discovery_polls += 1
-                if connected:
-                    break
-        else:
-            connected = self.is_connected()
+        # One connection check per rendered frame (no aggressive polling). The
+        # SDK's connect/disconnect callbacks, plus this poll, drive the edge.
+        connected = self.is_connected()
         if connected and not self._was_connected:
-            self._rx = bytearray()
-            self._tx = bytearray()
-            self._tx_offset = 0
-            self._sync_since_rx = 0
-            self.remote_seen = False
-            try:
-                link.clear_send()
-                link.clear_read()
-                self._record_success("clear_send()/clear_read()")
-            except Exception as exc:
-                self._record_error("clear_send()/clear_read()", exc)
+            # Rising edge: USB just enumerated. Clear buffers / framing like
+            # Wall Racer C's connected() callback and reset the handshake.
+            self._on_connected()
         elif not connected and self._was_connected:
-            self._rx = bytearray()
-            self._tx = bytearray()
-            self._tx_offset = 0
-            self.remote_seen = False
-            self._sync_since_rx = 0
-            if self.mock is None:
-                try:
-                    link.start()
-                    self._record_success()
-                except Exception as exc:
-                    self._record_error("restart after disconnect", exc)
+            # Falling edge: cable unplugged. Reset framing; the disconnected
+            # callback (or this poll, on SDKs without callbacks) restarts
+            # discovery exactly once.
+            self._on_disconnected()
         self._was_connected = connected
+        if not connected:
+            return
 
-        self._send_packet(link, connected, packet)
+        self._send_packet(link, True, packet)
         # connected() and send() pump SDK tasks. Only drain the data ring once the
         # USB CDC link is connected; pre-link bytes must not be mistaken for a peer.
-        if connected:
-            self._receive(link)
-        still_connected = self.is_connected()
-        if not still_connected:
-            if self._was_connected:
+        self._receive(link)
+
+        # Keep the remote sprite alive only while packets keep arriving.
+        if self.remote_seen:
+            self._sync_since_rx += 1
+            if self._sync_since_rx > STALE_SYNCS:
                 self.remote_seen = False
-                self._rx = bytearray()
-                self._tx = bytearray()
-                self._tx_offset = 0
-                self._sync_since_rx = 0
-                if self.mock is None:
-                    try:
-                        # connected() has finished SDK disconnect handling; the RP3
-                        # backend has stopped discovery and is safe to restart now.
-                        link.start()
-                        self._record_success()
-                    except Exception as exc:
-                        self._record_error("restart after disconnect", exc)
-            self._was_connected = False
-        else:
-            self._was_connected = True
-            if self.remote_seen:
-                self._sync_since_rx += 1
-                if self._sync_since_rx > STALE_SYNCS:
-                    self.remote_seen = False

@@ -132,7 +132,13 @@ class SkylineGame:
         self._link_mode_mismatch = False
         self.endless_seed = 1337
         self.chunk_idx = 0
-        self.coins = 0
+        # Coins persist across deaths, restarts, and (via engine_save) power
+        # cycles. They are intentionally NEVER reset by _start_new_game: a death
+        # only drops the run's upgrades, never the player's coin bank.
+        try:
+            self.coins = int(engine_save.load("coins", 0))
+        except Exception:
+            self.coins = 0
         self.upgrade_cursor = 0
         self.endless_upgrades = {w["id"]: {"rate": 0, "dmg": 0, "size": 0} for w in WEAPONS}
         self.remote_sprite = Sprite2DNode(
@@ -469,10 +475,13 @@ class SkylineGame:
     def _save_best(self):
         if self.score > self.best_score:
             self.best_score = self.score
-            try:
-                engine_save.save("best_score", self.best_score)
-            except Exception as e:
-                print("WARN: engine_save save failed:", e)
+        # Persist the coin bank on every checkpoint so it survives a death, a
+        # restart, and a power cycle. Upgrades are run-scoped and are not saved.
+        try:
+            engine_save.save("best_score", self.best_score)
+            engine_save.save("coins", self.coins)
+        except Exception as e:
+            print("WARN: engine_save save failed:", e)
 
     def _update_hud(self):
         if self.player.hp != self._hud_last_hp:
@@ -632,6 +641,16 @@ class SkylineGame:
         self.shake_mag = 0.0
         self.is_endless = (self.pick_mode == 1)
         self.is_2p = (self.pick_players == 1)
+        # Endless runs always begin with a clean upgrade slate. Because a death
+        # (and pause-restart / victory / title start) all route through
+        # _start_new_game, this guarantees purchased upgrades reset on death while
+        # the per-run upgrade *store* (entered between chunks) keeps them until the
+        # run ends. Coins are deliberately NOT touched here -- see self.coins.
+        if self.is_endless:
+            for k in self.endless_upgrades:
+                self.endless_upgrades[k]["rate"] = 0
+                self.endless_upgrades[k]["dmg"] = 0
+                self.endless_upgrades[k]["size"] = 0
         self._link_announced = False
         self._link_mode_mismatch = False
         if self.is_2p:
@@ -968,7 +987,14 @@ class SkylineGame:
                 self.shake_timer = 0.14
                 self.shake_mag = max(self.shake_mag, shake)
 
-        self.bullets.update(dt, self.buildings, self.fx)
+        # Retire bullets that leave the visible viewport for 0.1s. The camera is
+        # center-anchored at (cam_x, cam_y) and the Thumby Color screen is 128px,
+        # so the true screen edge is cam +/- 64 -- that is what "off camera" means
+        # (the building-cull's +/- 84 is just a looser facade-pop-in margin and is
+        # intentionally not used here).
+        self.bullets.update(dt, self.buildings, self.fx,
+                            self.cam_x - 64.0, self.cam_x + 64.0,
+                            self.cam_y - 64.0, self.cam_y + 64.0)
         gained, kills = self.enemies.update(dt, self.player, self.buildings, self.bullets, self.fx, self.play_sfx)
         if gained > 0:
             self.score += gained

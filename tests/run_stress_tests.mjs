@@ -520,7 +520,56 @@ print("__STATE__" + json.dumps({"g": seen_after_garbage, "p": seen_partial, "c":
     console.log("  PASS: Link resync + disconnect handling verified!");
   }
 
-  console.log("\nALL 18 EXTENDED STRESS TESTS PASSED!");
+  // 19. Endless death resets upgrades but coins persist across the restart
+  {
+    console.log("[19/19] Testing Endless death resets upgrades, coins persist...");
+    const emu = await bootGame();
+    await emu.runPython(`
+g.pick_mode = 1
+g.pick_players = 0
+g._start_new_game()
+g.coins = 20
+`);
+    await stepFrames(emu, 1, 0);
+    // Open the Endless upgrade store (MENU in an Endless run).
+    await stepFrames(emu, 1, BUTTONS.MENU);
+    await stepFrames(emu, 1, 0);
+    const stUp = await evalJson(emu, `{"state": g.state}`);
+    assert.equal(stUp.state, 6, `Expected STATE_UPGRADE (6), got ${stUp.state}`);
+    // Buy RATE then DMG (cost 5 each -> 10 coins spent, 10 remain).
+    await stepFrames(emu, 1, BUTTONS.A);   // buy rate
+    await stepFrames(emu, 1, 0);
+    await stepFrames(emu, 1, BUTTONS.DOWN);
+    await stepFrames(emu, 1, 0);
+    await stepFrames(emu, 1, BUTTONS.A);   // buy dmg
+    await stepFrames(emu, 1, 0);
+    const bought = await evalJson(emu, `{"coins": g.coins, "rate": g.endless_upgrades["pistol"]["rate"], "dmg": g.endless_upgrades["pistol"]["dmg"]}`);
+    assert.equal(bought.coins, 10, "Expected 10 coins after buying 2 upgrades");
+    assert.equal(bought.rate, 1, "Expected rate lv1 purchased");
+    assert.equal(bought.dmg, 1, "Expected dmg lv1 purchased");
+    // Leave the upgrade store back to play, then die.
+    await stepFrames(emu, 1, BUTTONS.MENU);
+    await stepFrames(emu, 1, 0);
+    const preDeath = await evalJson(emu, `{"state": g.state, "coins": g.coins, "rate": g.endless_upgrades["pistol"]["rate"]}`);
+    assert.equal(preDeath.state, 1, "Expected STATE_PLAYING (1) before death");
+    assert.equal(preDeath.coins, 10, "Coins must be intact before death");
+    assert.equal(preDeath.rate, 1, "Upgrades must be intact before death");
+    await emu.runPython("g.player.hp = 0");
+    await stepFrames(emu, 1, 0);            // hp<=0 -> GAMEOVER
+    const dead = await evalJson(emu, `{"state": g.state, "coins": g.coins, "rate": g.endless_upgrades["pistol"]["rate"]}`);
+    assert.equal(dead.state, 4, `Expected STATE_GAMEOVER (4), got ${dead.state}`);
+    // Restart from the game-over screen (A -> _start_new_game).
+    await stepFrames(emu, 1, BUTTONS.A);
+    const restarted = await evalJson(emu, `{"state": g.state, "coins": g.coins, "rate": g.endless_upgrades["pistol"]["rate"], "dmg": g.endless_upgrades["pistol"]["dmg"], "size": g.endless_upgrades["pistol"]["size"]}`);
+    assert.equal(restarted.coins, 10, "Coins must NOT reset on death (persist forever)");
+    assert.equal(restarted.rate, 0, "Endless upgrades must reset to 0 on death");
+    assert.equal(restarted.dmg, 0, "Endless upgrades must reset to 0 on death");
+    assert.equal(restarted.size, 0, "Endless upgrades must reset to 0 on death");
+    assert.equal(restarted.state, 1, "Expected STATE_PLAYING (1) after restart");
+    console.log("  PASS: Endless death resets upgrades, coins persist across restart!");
+  }
+
+  console.log("\nALL 19 EXTENDED STRESS TESTS PASSED!");
 }
 
 main().catch((err) => {

@@ -155,6 +155,7 @@ class Bullet:
         self.h = 2.0
         self.damage = 10
         self.life = 0.0
+        self.off_camera_time = 0.0
         self.pierce = False
         self.hit_mask = 0
         self.spark_col = COL_SPARK_CYAN
@@ -178,6 +179,7 @@ class Bullet:
         self.h = float(h)
         self.damage = damage
         self.life = life
+        self.off_camera_time = 0.0
         self.pierce = pierce
         self.hit_mask = 0
         self.spark_col = spark_col
@@ -221,7 +223,8 @@ class BulletPool:
         victim.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col)
         return victim
 
-    def update(self, dt, buildings, fx):
+    def update(self, dt, buildings, fx, view_left=None, view_right=None,
+               view_top=None, view_bottom=None):
         for b in self.items:
             if not b.active:
                 continue
@@ -241,6 +244,20 @@ class BulletPool:
             if hit_wall:
                 fx.spawn_sparks(b.x, b.y, 3, b.spark_col, COL_SPARK_WHITE)
                 b.hide()
+                continue
+            # Off-camera retirement: a bullet that stays outside the visible
+            # viewport for 0.1s is despawned so projectiles cannot accumulate
+            # forever off-screen. The timer resets the instant the bullet is back
+            # in view, so a round that briefly clips the edge is not killed.
+            if view_left is not None:
+                off = (b.x < view_left or b.x > view_right
+                       or b.y < view_top or b.y > view_bottom)
+                if off:
+                    b.off_camera_time += dt
+                    if b.off_camera_time >= 0.1:
+                        b.hide()
+                else:
+                    b.off_camera_time = 0.0
 
 
 class Player:
