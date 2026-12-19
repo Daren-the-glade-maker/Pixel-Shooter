@@ -439,6 +439,13 @@ def _pkt(x=10, y=20, facing=1, weapon=2, hp=3, firing=1, mode=MODE_ADVENTURE,
                                 weapon, hp, firing, mode, sector, score, seed))
 
 
+class _ClientMockLink(_MockLink):
+    """A mock CDC link that reports the *device* (client) USB role."""
+
+    def is_host(self):
+        return False
+
+
 def test_link_packet_carries_mode_and_large_endless_chunk_seed():
     lm = LinkManager()
     lm.mock = _MockLink()
@@ -836,6 +843,148 @@ def test_remote_hud_surfacing():
     g.link.remote_seen = False
     g._update_remote_hud()
     assert g.remote_hud.opacity == 0.0
+
+
+# ---------------------------------------------------------------------------
+# TRUE CO-OP: host-authoritative world sync (encode/decode + host/client split)
+# ---------------------------------------------------------------------------
+def test_coop_world_codec_roundtrip():
+    from coop import encode_world, decode_world
+
+    state = {
+        "sector": 3,
+        "host_hp": 4, "host_max_hp": 5, "host_facing": -1,
+        "host_weapon": 2, "host_x": 1234, "host_y": -56,
+        "client_hp": 2,
+        "score": 4242,
+        "enemies": [
+            {"kind": "scout", "x": 100, "y": 30, "hp": 12, "maxhp": 30},
+            {"kind": "boss_magma", "x": -40, "y": 12, "hp": 180, "maxhp": 180},
+        ],
+        "bullets": [
+            {"x": 50, "y": 20, "owner": 0},
+            {"x": 60, "y": 21, "owner": 1},
+            {"x": 70, "y": 22, "owner": 2},
+        ],
+        "pickups": [
+            {"kind": "med", "x": 200, "y": 40},
+            {"kind": "star", "x": 210, "y": 41},
+        ],
+        "fx": [
+            {"x": 88, "y": 33, "w": 4, "h": 4, "r": 255, "g": 220, "b": 60, "opacity": 200},
+            {"x": 90, "y": 31, "w": 3, "h": 3, "r": 70, "g": 240, "b": 255, "opacity": 255},
+        ],
+    }
+    raw = encode_world(state)
+    assert raw[0:2] == b"WS", raw[0:2]
+    (length,) = struct.unpack_from("<H", raw, 2)
+    assert len(raw) == 4 + length
+    dec = decode_world(raw)
+    assert dec is not None
+    assert dec["sector"] == 3
+    assert dec["host_hp"] == 4 and dec["host_max_hp"] == 5
+    assert dec["host_facing"] == -1
+    assert dec["host_weapon"] == 2
+    assert dec["host_x"] == 1234 and dec["host_y"] == -56
+    assert dec["client_hp"] == 2
+    assert dec["score"] == 4242
+    assert len(dec["enemies"]) == 2
+    assert dec["enemies"][1]["kind"] == "boss_magma"
+    assert dec["enemies"][0]["hp"] == 12
+    assert len(dec["bullets"]) == 3
+    assert [b["owner"] for b in dec["bullets"]] == [0, 1, 2]
+    assert len(dec["pickups"]) == 2
+    assert dec["pickups"][1]["kind"] == "star"
+    assert len(dec["fx"]) == 2
+    assert dec["fx"][0]["r"] == 255 and dec["fx"][0]["g"] == 220
+    assert dec["fx"][1]["opacity"] == 255
+    # Garbage / short frames decode to None, never raise.
+    assert decode_world(b"WS\x00\x00") is None
+    assert decode_world(b"XXNOPE") is None
+
+
+def test_coop_host_streams_world_and_drives_remote():
+    g = new_game()
+    g.is_2p = True
+    g.link = LinkManager()
+    g.link.mock = _MockLink(connected=True)  # is_host() -> True
+    g.link.enabled = True
+    g.link._was_connected = True
+    g.link.remote_seen = True
+    g._link_announced = True
+    g.state = STATE_PLAYING
+    g._load_sector(0, reset_hp=True)
+
+    # Feed the client's player packet so the host learns its position/facing.
+    g.link.mock.rx = _pkt(x=500, y=200, facing=-1, weapon=1, hp=3, firing=1, sector=0, score=100)
+    tx0 = len(g.link.mock.tx)
+    for _ in range(3):
+        g.step(1.0 / 60.0)
+
+    # Host positioned the client's combat avatar from the SK packet (x in tenths).
+    assert abs(g.remote_player.x - 500.0) < 1e-6, g.remote_player.x
+    assert g.remote_player.facing == -1
+    # Host encoded + transmitted a world snapshot (WS frame) to the client.
+    assert b"WS" in bytes(g.link.mock.tx[tx0:]), "host must stream a WS world snapshot"
+
+
+def test_coop_client_renders_snapshot():
+    from coop import encode_world, decode_world
+
+    g = new_game()
+    g.is_2p = True
+    g.link = LinkManager()
+    g.link.mock = _ClientMockLink(connected=True)  # is_host() -> False
+    g.link.enabled = True
+    g.link._was_connected = True
+    g.link.remote_seen = True
+    g._link_announced = True
+    g.state = STATE_PLAYING
+    g._load_sector(0, reset_hp=True)
+
+    world = {
+        "sector": 0,
+        "host_hp": 5, "host_max_hp": 5, "host_facing": 1,
+        "host_weapon": 0, "host_x": 300, "host_y": 24,
+        "client_hp": 3,
+        "score": 999,
+        "enemies": [
+            {"kind": "drone", "x": 120, "y": 18, "hp": 20, "maxhp": 20},
+            {"kind": "hopper", "x": 140, "y": 22, "hp": 15, "maxhp": 15},
+        ],
+        "bullets": [
+            {"x": 80, "y": 30, "owner": 1},
+            {"x": 90, "y": 31, "owner": 2},
+        ],
+        "pickups": [
+            {"kind": "med", "x": 200, "y": 40},
+        ],
+        "fx": [
+            {"x": 120, "y": 40, "w": 5, "h": 5, "r": 255, "g": 220, "b": 60, "opacity": 220},
+            {"x": 130, "y": 42, "w": 3, "h": 3, "r": 70, "g": 240, "b": 255, "opacity": 255},
+        ],
+    }
+    g.link.world = decode_world(encode_world(world))
+    g._coop_client_frame(1.0 / 60.0)
+
+    # Client rebuilt the host's enemies from the snapshot.
+    assert g.enemies.alive_count() == 2, g.enemies.alive_count()
+    kinds = {s.kind for s in g.enemies.slots if s.alive}
+    assert kinds == {"drone", "hopper"}, kinds
+    # Client adopted the host-authoritative HP / score.
+    assert g.player.hp == 3, g.player.hp
+    assert g.score == 999
+    # Client rendered bullets from the snapshot (both bullet nodes visible).
+    visible = [b for b in g.bullets.items if b.node.opacity > 0.0]
+    assert len(visible) == 2, len(visible)
+    # Client mirrored the host's combat FX (explosion sparks / dust) too.
+    fx_visible = [p for p in g.fx.items if p.node.opacity > 0.0]
+    assert len(fx_visible) == 2, len(fx_visible)
+    assert fx_visible[0].node.color.r > 0.9  # gold spark (r~255/255)
+    # Host avatar shown at the snapshot position.
+    assert g.remote_sprite.opacity == 1.0
+    # State stays in play (neither player dead).
+    assert g.state == STATE_PLAYING
 
 
 def main():

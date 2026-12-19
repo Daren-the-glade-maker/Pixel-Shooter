@@ -21,6 +21,8 @@ engine_link report connected without speaking our protocol).
 """
 import struct
 
+from coop import WS_MAGIC, decode_world
+
 try:
     import engine_link
 except Exception as exc:
@@ -79,6 +81,8 @@ class LinkManager:
         self.remote_seed = 0
         self.remote_seen = False
         self._sync_since_rx = 0
+        self.world = None            # latest decoded world snapshot (client only)
+        self._world_tx = bytearray()  # pending world frame to transmit (host only)
 
     def _record_error(self, operation, error):
         self.last_error = "{0}: {1}".format(operation, error)
@@ -267,29 +271,55 @@ class LinkManager:
         self._sync_since_rx = 0
 
     def _drain_rx(self):
-        """Resynchronize on valid packet magic while retaining incomplete tails."""
+        """Resynchronize on either packet magic while retaining incomplete tails.
+
+        Two framed families share the unframed CDC byte stream:
+          * b"SK" -- fixed player-state packet (both peers).
+          * b"WS" -- variable-length world snapshot the host streams to the client
+            (length-prefixed; the host ignores any it receives).
+        """
         while self._rx:
             buf = self._rx
-            idx = buf.find(b"SK")
-            if idx < 0:
-                # Keep a possible first byte of the next packet header.
-                self._rx = buf[-1:] if buf[-1:] == b"S" else bytearray()
+            i_sk = buf.find(b"SK")
+            i_ws = buf.find(b"WS")
+            if i_sk < 0 and i_ws < 0:
+                # No known magic: keep a trailing 'S' (0x53) in case it starts a
+                # header, otherwise discard.
+                self._rx = buf[-1:] if buf and buf[-1] == 0x53 else bytearray()
                 return
+            if i_sk < 0:
+                idx, magic = i_ws, b"WS"
+            elif i_ws < 0:
+                idx, magic = i_sk, b"SK"
+            else:
+                idx, magic = (i_sk, b"SK") if i_sk <= i_ws else (i_ws, b"WS")
+
             if idx:
                 self._rx = buf[idx:]
-                buf = self._rx
-            if len(buf) < PKT_SIZE:
-                if len(buf) > RX_MAX:
-                    self._rx = buf[:PKT_SIZE - 1]
-                return
-            candidate = bytes(buf[:PKT_SIZE])
-            if not self._valid_packet(candidate):
-                # Skip one byte, not the whole magic; nested/overlapping headers
-                # can occur inside corrupted CDC data.
-                self._rx = buf[1:]
-                continue
-            self._rx = buf[PKT_SIZE:]
-            self._apply(candidate)
+                continue  # re-evaluate from the magic
+
+            if magic == b"SK":
+                if len(buf) < PKT_SIZE:
+                    if len(buf) > RX_MAX:
+                        self._rx = buf[:PKT_SIZE - 1]
+                    return
+                candidate = bytes(buf[:PKT_SIZE])
+                if not self._valid_packet(candidate):
+                    # Skip one byte, not the whole magic; nested/overlapping headers
+                    # can occur inside corrupted CDC data.
+                    self._rx = buf[1:]
+                    continue
+                self._rx = buf[PKT_SIZE:]
+                self._apply(candidate)
+            else:  # b"WS"
+                if len(buf) < 4:
+                    return
+                wlen = struct.unpack_from("<H", buf, 2)[0]
+                if len(buf) < 4 + wlen:
+                    return  # wait for the rest of the world frame
+                full = bytes(buf[:4 + wlen])
+                self._rx = buf[4 + wlen:]
+                self._on_world(full)
 
     def _send_packet(self, link, connected, packet):
         if not connected:
@@ -321,6 +351,44 @@ class LinkManager:
             self._record_success("send()")
         except Exception as exc:
             self._record_error("send()", exc)
+
+    def set_world(self, data):
+        # Host only: queue the next world snapshot to transmit this frame.
+        if data:
+            self._world_tx = bytearray(data)
+
+    def _send_full(self, link, data):
+        # Send a complete variable-length frame in one shot (the world snapshot).
+        # The SDK accepts up to 512 bytes per send, so a single frame fits.
+        remaining = len(data)
+        off = 0
+        while remaining > 0:
+            try:
+                sent = link.send(data, remaining, off)
+                if sent is None:
+                    sent = 0
+                sent = int(sent)
+                if sent < 0 or sent > remaining:
+                    raise ValueError("send() returned invalid byte count {0}".format(sent))
+            except Exception as exc:
+                self._record_error("send()", exc)
+                return
+            if sent <= 0:
+                return
+            off += sent
+            remaining -= sent
+
+    def _on_world(self, full):
+        # Incoming world snapshot: only the client consumes it. The host ignores any
+        # it receives (e.g. its own frame looped back) so the buffer never clogs.
+        if self.is_host():
+            return
+        try:
+            world = decode_world(full)
+            if world is not None:
+                self.world = world
+        except Exception as exc:
+            self._record_error("world decode", exc)
 
     def _receive(self, link):
         try:
@@ -387,6 +455,10 @@ class LinkManager:
             return
 
         self._send_packet(link, True, packet)
+        # Host streams the authoritative world snapshot to the client each frame.
+        if self._world_tx:
+            self._send_full(link, self._world_tx)
+            self._world_tx = bytearray()
         # connected() and send() pump SDK tasks. Only drain the data ring once the
         # USB CDC link is connected; pre-link bytes must not be mistaken for a peer.
         self._receive(link)

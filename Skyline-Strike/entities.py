@@ -5,6 +5,7 @@ import engine_io
 from engine_draw import Color
 from engine_math import Vector2
 from engine_nodes import Rectangle2DNode, Sprite2DNode
+from weapons import WEAPONS
 
 TRANSPARENT_KEY = Color(1.0, 0.0, 1.0)
 
@@ -93,6 +94,32 @@ class FxPool:
         for p in self.items:
             p.hide()
 
+    def render_remote(self, fx):
+        """Client-only: mirror the host's FX particles through the pooled nodes.
+
+        The client runs no FX simulation; it positions/colors/sizes each pooled
+        node from the host's per-frame snapshot. Particles are captured at their
+        current render-state, so a fresh snapshot each frame keeps them animated.
+        """
+        n = len(self.items)
+        m = len(fx) if fx else 0
+        for i in range(n):
+            p = self.items[i]
+            if i < m:
+                spec = fx[i]
+                p.active = True
+                p.x = float(spec["x"])
+                p.y = float(spec["y"])
+                p.node.width = max(1, int(spec.get("w", 2)))
+                p.node.height = max(1, int(spec.get("h", 2)))
+                p.node.color = Color(spec["r"] / 255.0, spec["g"] / 255.0, spec["b"] / 255.0)
+                set_pos(p.node, p.x, p.y)
+                p.node.opacity = max(0.0, min(1.0, spec.get("opacity", 255) / 255.0))
+            else:
+                p.active = False
+                p.node.opacity = 0.0
+                set_pos(p.node, -999.0, -999.0)
+
     def spawn_sparks(self, x, y, count=4, col_a=COL_SPARK_CYAN, col_b=COL_SPARK_GOLD):
         for i in range(count):
             ang = random.uniform(0.0, 6.283)
@@ -159,6 +186,7 @@ class Bullet:
         self.pierce = False
         self.hit_mask = 0
         self.spark_col = COL_SPARK_CYAN
+        self.owner = 0  # 0 host player, 1 client player, 2 enemy (co-op wire owner)
         self.node = Rectangle2DNode(
             position=Vector2(-999.0, -999.0),
             width=4,
@@ -168,9 +196,12 @@ class Bullet:
             layer=layer,
         )
 
-    def spawn(self, x, y, vx, vy, w, h, color, damage, life, from_player=True, pierce=False, spark_col=COL_SPARK_CYAN):
+    def spawn(self, x, y, vx, vy, w, h, color, damage, life, from_player=True, pierce=False, spark_col=COL_SPARK_CYAN, owner=None):
         self.active = True
         self.from_player = from_player
+        # Derive ownership from the from_player flag unless explicitly given (the
+        # host tags client-player bullets as owner 1 so the snapshot can color them).
+        self.owner = 0 if owner is None else int(owner)
         self.x = x
         self.y = y
         self.vx = vx
@@ -204,10 +235,10 @@ class BulletPool:
         for b in self.items:
             b.hide()
 
-    def spawn(self, x, y, vx, vy, w, h, color, damage, life, from_player=True, pierce=False, spark_col=COL_SPARK_CYAN):
+    def spawn(self, x, y, vx, vy, w, h, color, damage, life, from_player=True, pierce=False, spark_col=COL_SPARK_CYAN, owner=None):
         for b in self.items:
             if not b.active:
-                b.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col)
+                b.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col, owner)
                 return b
         # Explicit saturation policy: only ever replace the oldest *same-ownership*
         # projectile. Never steal a slot owned by the other side, and if there is no
@@ -220,7 +251,7 @@ class BulletPool:
                     victim = b
         if victim is None:
             return None
-        victim.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col)
+        victim.spawn(x, y, vx, vy, w, h, color, damage, life, from_player, pierce, spark_col, owner)
         return victim
 
     def update(self, dt, buildings, fx, view_left=None, view_right=None,
@@ -258,6 +289,40 @@ class BulletPool:
                         b.hide()
                 else:
                     b.off_camera_time = 0.0
+
+    def render_remote(self, bullets):
+        """Client-only: mirror the host's bullet snapshot through the pooled nodes.
+
+        The client runs no bullet simulation; it positions/colors each pooled node
+        from the authoritative snapshot. Owner ids: 0 = host player, 1 = client
+        player, 2 = enemy -- used only to pick the render color here.
+        """
+        n = len(self.items)
+        m = len(bullets) if bullets else 0
+        for i in range(n):
+            b = self.items[i]
+            if i < m:
+                spec = bullets[i]
+                b.active = True
+                b.x = float(spec["x"])
+                b.y = float(spec["y"])
+                b.w = 4.0
+                b.h = 3.0
+                b.node.width = 4
+                b.node.height = 3
+                owner = spec.get("owner", 0)
+                if owner == 1:
+                    b.node.color = COL_SPARK_GOLD
+                elif owner == 2:
+                    b.node.color = COL_ENEMY_BOLT
+                else:
+                    b.node.color = COL_SPARK_CYAN
+                set_pos(b.node, b.x, b.y)
+                b.node.opacity = 1.0
+            else:
+                b.active = False
+                b.node.opacity = 0.0
+                set_pos(b.node, -999.0, -999.0)
 
 
 class Player:
@@ -1175,19 +1240,43 @@ class EnemyManager:
     def boss_alive(self):
         return self.boss_slot is not None and self.boss_slot.alive
 
-    def update(self, dt, player, buildings, bullets, fx, play_sfx):
+    def update(self, dt, players, buildings, bullets, fx, play_sfx):
+        """Co-op aware combat step.
+
+        ``players`` is the list of live combatants (host player is always present;
+        the client's remote avatar is appended on the host). Each enemy now targets
+        the nearest player, contact damage is checked against every player, and
+        enemy bullets collide with every player. Player-vs-enemy bullet collisions
+        keep the existing per-slot logic. ``bullets`` may be a single pool or a list
+        of pools (host passes [host_pool, remote_pool]); enemy bullets in any pool
+        hit any player, while only the host's player-bullet pool damages enemies
+        (so each co-op player's shots still count).
+        """
         gained_score = 0
         kills = 0
-        for s in self.slots:
-            if s.alive:
-                s.update(dt, player, buildings, bullets, fx)
-                if (
-                    abs(player.x - s.x) < (Player.HALF_W + s.w * 0.42)
-                    and abs(player.y - s.y) < (Player.HALF_H + s.h * 0.42)
-                ):
-                    player.take_damage(1, fx, play_sfx)
+        is_list = isinstance(players, (list, tuple))
+        livelist = list(players) if is_list else [players]
+        # Enemy AI only knows how to spawn into a single pool, so pick the host's
+        # pool as the enemy-bullet sink. Player bullets from every pool still
+        # damage enemies below, and enemy bullets from this pool still hit every
+        # player (explained in the collision loop).
+        enemy_pool = bullets[0] if isinstance(bullets, (list, tuple)) else bullets
 
-        for b in bullets.items:
+        for s in self.slots:
+            if not s.alive:
+                continue
+            target = nearest_player(s.x, s.y, livelist)
+            s.update(dt, target, buildings, enemy_pool, fx)
+            for p in livelist:
+                if (
+                    abs(p.x - s.x) < (Player.HALF_W + s.w * 0.42)
+                    and abs(p.y - s.y) < (Player.HALF_H + s.h * 0.42)
+                ):
+                    p.take_damage(1, fx, play_sfx)
+
+        pools = bullets if isinstance(bullets, (list, tuple)) else [bullets]
+        host_pool = pools[0] if pools else None
+        for b in (pb for pool in pools for pb in pool.items):
             if not b.active:
                 continue
             if b.from_player:
@@ -1210,11 +1299,167 @@ class EnemyManager:
                             b.hide()
                             break
             else:
-                if (
-                    abs(b.x - player.x) < (b.w * 0.5 + Player.HALF_W)
-                    and abs(b.y - player.y) < (b.h * 0.5 + Player.HALF_H)
-                ):
-                    player.take_damage(b.damage, fx, play_sfx)
-                    b.hide()
+                for p in livelist:
+                    if (
+                        abs(b.x - p.x) < (b.w * 0.5 + Player.HALF_W)
+                        and abs(b.y - p.y) < (b.h * 0.5 + Player.HALF_H)
+                    ):
+                        p.take_damage(b.damage, fx, play_sfx)
+                        b.hide()
+                        break
 
         return gained_score, kills
+
+    def apply_remote(self, world, textures):
+        """Client only: rebuild every enemy slot from the host's snapshot.
+
+        The client runs no enemy AI; it trusts the host's authoritative positions,
+        kind and HP. Returns the number of live enemies placed (for HUD/sector
+        clear checks the host drives the actual sector advance via remote_sector).
+        """
+        enemies = world.get("enemies") or []
+        for i, s in enumerate(self.slots):
+            if i < len(enemies):
+                spec = enemies[i]
+                kind = spec.get("kind", "scout")
+                tex = textures.get(kind)
+                if not s.alive or s.kind != kind:
+                    s.spawn(kind, float(spec["x"]), float(spec["y"]), 0, 0, tex)
+                else:
+                    s.x = float(spec["x"])
+                    s.y = float(spec["y"])
+                    s.hp = spec["hp"]
+                    s.max_hp = spec["maxhp"]
+                    s._sync()
+                    s.sprite.opacity = 1.0
+            else:
+                s.alive = False
+                s.sprite.opacity = 0.0
+                set_pos(s.sprite, -999.0, -999.0)
+        self.boss_slot = next((s for s in self.slots if s.alive and s.kind in BOSS_KINDS), None)
+        return self.alive_count()
+
+
+def nearest_player(x, y, players):
+    best = None
+    best_d = None
+    for p in players:
+        if not getattr(p, "alive", True):
+            continue
+        d = (p.x - x) ** 2 + (p.y - y) ** 2
+        if best_d is None or d < best_d:
+            best_d = d
+            best = p
+    return best if best is not None else (players[0] if players else None)
+
+
+class RemotePlayer:
+    """A co-op peer rendered on the *opposite* machine.
+
+    On the host this wraps the client's avatar, driven by the client's SK packet
+    (position/facing/weapon/hp/firing) so the host can simulate shared combat.
+    On the client this wraps the host's avatar, driven by the host's world snapshot
+    ('host_x'/'host_y'/'host_facing'). It exposes the same minimal surface the
+    combat code needs: position, facing, half-extents, alive/take_damage, and a
+    Sprite2DNode for rendering. It never reads engine_io, so it never competes with
+    the local player for input.
+    """
+
+    HALF_W = 7.0
+    HALF_H = 9.0
+
+    def __init__(self, tex, gun_textures):
+        # tex / gun_textures are accepted for API symmetry with Player; the peer
+        # sprite is rendered by game.py via the shared remote_sprite node, so this
+        # object deliberately owns no Sprite2DNode of its own.
+        self.tex = tex
+        self.gun_textures = gun_textures
+        self.x = 0.0
+        self.y = 0.0
+        self.facing = 1
+        self.weapon_idx = 0
+        self.hp = 5
+        self.max_hp = 5
+        self.alive = True
+        self.invuln_timer = 0.0
+        self.fire_timer = 0.0
+        self.overcharge_timer = 0.0
+        self.recoil_offset = 0.0
+        self.bullet_pool = None
+        self.fx_pool = None
+        self.play_sfx = None
+
+    def reset(self, spawn_x, spawn_y, keep_hp=False):
+        self.x = spawn_x
+        self.y = spawn_y
+        self.facing = 1
+        self.alive = True
+        if not keep_hp:
+            self.hp = self.max_hp
+        self.invuln_timer = 0.5
+        self.fire_timer = 0.0
+        self.overcharge_timer = 0.0
+
+    def set_pose(self, x, y, facing, weapon_idx):
+        # Position/facing/weapon come from the peer's SK packet. HP is deliberately
+        # NOT copied here: the host simulates the peer's HP and owns it. Copying the
+        # peer's self-reported HP would let a client override host-authoritative damage.
+        self.x = float(x)
+        self.y = float(y)
+        self.facing = 1 if facing >= 0 else -1
+        self.weapon_idx = int(weapon_idx)
+
+    def tick_timers(self, dt):
+        if self.invuln_timer > 0.0:
+            self.invuln_timer = max(0.0, self.invuln_timer - dt)
+        if self.fire_timer > 0.0:
+            self.fire_timer = max(0.0, self.fire_timer - dt)
+        if self.overcharge_timer > 0.0:
+            self.overcharge_timer = max(0.0, self.overcharge_timer - dt)
+
+    def take_damage(self, dmg, fx=None, play_sfx=None):
+        if self.invuln_timer > 0.0 or not self.alive:
+            return False
+        self.hp = max(0, self.hp - dmg)
+        self.invuln_timer = 1.15
+        if fx is not None:
+            fx.spawn_sparks(self.x, self.y, 6, COL_SPARK_CYAN, COL_SPARK_GOLD)
+        if play_sfx is not None:
+            play_sfx("hurt", 2)
+        if self.hp <= 0:
+            self.alive = False
+            if fx is not None:
+                fx.spawn_explosion(self.x, self.y)
+            if play_sfx is not None:
+                play_sfx("hit")
+        return True
+
+    def try_fire(self, bullets, fx, play_sfx, rate_mult=1.0, dmg_bonus=0, bh_bonus=0):
+        """Mirror Player.try_fire, spawning into the host's *client* bullet pool
+        with owner=1 so the snapshot colors it gold. Returns shake magnitude."""
+        if self.fire_timer > 0.0 or not self.alive:
+            return 0.0
+        w = WEAPONS[self.weapon_idx]
+        cd = w["cooldown"] * rate_mult * (0.65 if self.overcharge_timer > 0.0 else 1.0)
+        self.fire_timer = cd
+        mx = self.x + self.facing * (6.0 + w["muzzle_x"])
+        my = self.y + 1.0 + w["muzzle_y"]
+        pellets = w["pellets"]
+        spread = w["spread"]
+        for i in range(pellets):
+            if pellets > 1:
+                frac = (i / float(pellets - 1)) - 0.5
+                vy = frac * spread * 2.0 + random.uniform(-6.0, 6.0)
+            elif spread > 0.0:
+                vy = random.uniform(-spread, spread)
+            else:
+                vy = 0.0
+            bullets.spawn(
+                mx, my, self.facing * w["speed"], vy,
+                w["bw"], w["bh"] + bh_bonus, w["bullet_color"],
+                w["damage"] + dmg_bonus, w["life"], True, w["pierce"], w["accent"],
+                owner=1,
+            )
+        if play_sfx is not None:
+            play_sfx(w["id"], 0)
+        return w["shake"]

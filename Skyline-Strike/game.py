@@ -20,11 +20,13 @@ from entities import (
     EnemyManager,
     FxPool,
     Player,
+    RemotePlayer,
     TRANSPARENT_KEY,
     set_pos,
 )
 from levels import SECTORS, generate_endless_chunk
 from link import LinkManager, MODE_ADVENTURE, MODE_ENDLESS
+from coop import encode_world
 from weapons import WEAPONS
 
 STATE_TITLE = 0
@@ -273,6 +275,13 @@ class SkylineGame:
         self.bullets = BulletPool(18)
         self.enemies = EnemyManager(self.enemy_textures, pool_size=10)
         self.player = Player(self.player_tex, self.gun_textures, WEAPONS)
+        # Co-op peer avatar (host-authoritative combat object for the client on the
+        # host; rendered on the client via the shared remote_sprite). It owns no
+        # Sprite2DNode of its own -- game.py drives remote_sprite from its state.
+        self.remote_player = RemotePlayer(self.player_tex, self.gun_textures)
+        # Separate bullet pool on the host for the client player's shots, so the
+        # world snapshot can tag and stream them distinctly from host/enemy bullets.
+        self.client_bullets = BulletPool(18)
 
         # Cached HUD tracking so text/colors only update on change
         self._hud_last_hp = -1
@@ -469,6 +478,157 @@ class SkylineGame:
         else:
             self.remote_hud.opacity = 0.0
 
+    # ------------------------------------------------------------------
+    # Co-op helpers
+    # ------------------------------------------------------------------
+    def _encode_world(self):
+        """Serialize the host's authoritative world into a WS snapshot frame."""
+        enemies = []
+        for s in self.enemies.slots:
+            if s.alive:
+                enemies.append({
+                    "kind": s.kind,
+                    "x": int(round(s.x)), "y": int(round(s.y)),
+                    "hp": int(s.hp), "maxhp": int(s.max_hp),
+                })
+        bullets = []
+        for pool in (self.bullets, self.client_bullets):
+            for b in pool.items:
+                if b.active:
+                    bullets.append({
+                        "x": int(round(b.x)), "y": int(round(b.y)),
+                        "owner": int(b.owner),
+                    })
+        pickups = []
+        for pk in self.pickups:
+            if not pk["taken"]:
+                pickups.append({
+                    "kind": pk["kind"],
+                    "x": int(round(pk["x"])), "y": int(round(pk["y"])),
+                })
+        # Stream the host's authoritative FX so the client sees shared combat sparks,
+        # explosions and dust (the client runs no FX simulation of its own).
+        fx = []
+        for p in self.fx.items:
+            if p.active:
+                c = p.node.color
+                fx.append({
+                    "x": int(round(p.x)), "y": int(round(p.y)),
+                    "w": int(p.node.width), "h": int(p.node.height),
+                    "r": int(c.r * 255.0), "g": int(c.g * 255.0), "b": int(c.b * 255.0),
+                    "opacity": int(p.node.opacity * 255.0),
+                })
+        client_hp = self.remote_player.hp if (self.remote_player and self.remote_player.alive) else 0
+        state = {
+            "sector": self.sector_idx,
+            "host_hp": self.player.hp,
+            "host_max_hp": self.player.max_hp,
+            "host_facing": self.player.facing,
+            "host_weapon": self.player.weapon_idx,
+            "host_x": int(round(self.player.x)),
+            "host_y": int(round(self.player.y)),
+            "client_hp": client_hp,
+            "score": self.score,
+            "enemies": enemies,
+            "bullets": bullets,
+            "pickups": pickups,
+            "fx": fx,
+        }
+        try:
+            return encode_world(state)
+        except Exception:
+            return None
+
+    def _coop_apply_pickups(self, world_pickups):
+        """Client: prune pickups the host has marked taken (mirror host state)."""
+        live = {(int(round(p["x"])), int(round(p["y"]))) for p in world_pickups}
+        for i, pk in enumerate(self.pickups):
+            key = (int(round(pk["x"])), int(round(pk["y"])))
+            if key not in live:
+                pk["taken"] = True
+                if i < len(self.pickup_nodes):
+                    self.pickup_nodes[i].opacity = 0.0
+
+    def _coop_client_frame(self, dt):
+        """Client-side co-op step: send input, render the host's world snapshot.
+
+        The client never simulates combat. It forwards its own player state to the
+        host, then rebuilds enemies/bullets/pickups (and both avatars) from the
+        authoritative snapshot. Its own HP/score/sector are whatever the host says.
+        """
+        self.link.sync(
+            self.player.x, self.player.y, self.player.facing, self.player.weapon_idx,
+            self.player.hp, engine_io.B.is_pressed, self.sector_idx, self.score,
+            MODE_ENDLESS if self.is_endless else MODE_ADVENTURE, self.endless_seed,
+        )
+        world = self.link.world
+        if world is None:
+            # No snapshot yet this frame; just keep our local avatar on screen.
+            self._update_world_render()
+            self._update_hud()
+            return
+
+        if not self._link_announced:
+            self._link_announced = True
+            # Client wears red; the host avatar is the normal skin.
+            self.player.sprite.texture = self.player_red_tex
+            self.remote_sprite.texture = self.player_tex
+            self._show_toast("2P LINKED!", COL_PIP_OK, 1.2)
+
+        # Adopt the host's authoritative score and (if changed) sector.
+        self.score = world["score"]
+        if world["sector"] != self.sector_idx:
+            self._load_sector(world["sector"], reset_hp=False)
+
+        # Rebuild the shared world from the snapshot.
+        self.enemies.apply_remote(world, self.enemy_textures)
+        self.bullets.render_remote(world["bullets"])
+        self.fx.render_remote(world["fx"])
+        self._coop_apply_pickups(world["pickups"])
+
+        # Render the host avatar from the snapshot (not local input).
+        set_pos(self.remote_sprite, world["host_x"], world["host_y"])
+        self.remote_sprite.scale.x = 1.0 if world["host_facing"] >= 0 else -1.0
+        self.remote_sprite.opacity = 1.0
+
+        # Our own HP is host-authoritative; the host streams it back to us.
+        self.player.hp = world["client_hp"]
+
+        # Either player dying ends the shared run.
+        if world["host_hp"] <= 0 or world["client_hp"] <= 0:
+            self._coop_client_gameover()
+            return
+
+        # Camera follows our own (locally simulated) avatar.
+        target_cx = self.player.x + self.player.facing * 16.0
+        target_cx = max(24.0, min(self.level_max_x - 38.0, target_cx))
+        target_cy = max(-22.0, min(4.0, self.player.y - 22.0))
+        lerp_rate = min(1.0, dt * 7.5)
+        self.cam_x += (target_cx - self.cam_x) * lerp_rate
+        self.cam_y += (target_cy - self.cam_y) * min(1.0, dt * 5.0)
+
+        self._update_world_render()
+        self._update_hud()
+        self._update_remote_hud()
+
+    def _coop_client_gameover(self):
+        self.player.stop_rumble()
+        self._save_best()
+        self.player.sync_visuals(visible=False)
+        self.remote_sprite.opacity = 0.0
+        self.fx.spawn_explosion(self.player.x, self.player.y, big=True)
+        self.state = STATE_GAMEOVER
+        self._update_world_render()
+        self._update_hud()
+        self._show_overlay(
+            "SHIELD DOWN",
+            "SCORE: {:05d}".format(self.score),
+            "BEST:  {:05d}".format(self.best_score),
+            "BOTS:  {}".format(self.kills),
+            "PRESS A TO RETRY",
+            COL_OV_WARN,
+        )
+
     def _hide_remote_hud(self):
         self.remote_hud.opacity = 0.0
 
@@ -573,6 +733,7 @@ class SkylineGame:
 
         self.fx.clear()
         self.bullets.clear()
+        self.client_bullets.clear()
         self.enemies.load_sector(sec["enemies"])
         if self.enemies.boss_slot is not None:
             if self.is_endless and sec.get("has_boss"):
@@ -601,6 +762,12 @@ class SkylineGame:
 
         sx, sy = sec["spawn"]
         self.player.reset(sx, sy, keep_hp=not reset_hp)
+        if self.is_2p and self.remote_player is not None:
+            # Keep the peer's combat avatar in lockstep with the shared sector.
+            self.remote_player.reset(sx, sy, keep_hp=not reset_hp)
+            self.remote_player.bullet_pool = self.client_bullets
+            self.remote_player.fx_pool = self.fx
+            self.remote_player.play_sfx = self.play_sfx
         self.cam_x = sx + 22.0
         self.cam_y = -6.0
         self._update_world_render()
@@ -992,10 +1159,30 @@ class SkylineGame:
         # so the true screen edge is cam +/- 64 -- that is what "off camera" means
         # (the building-cull's +/- 84 is just a looser facade-pop-in margin and is
         # intentionally not used here).
+        # Co-op client: the host is authoritative. We render the host's world
+        # snapshot and never simulate enemies/bullets locally (even before the
+        # first snapshot arrives -- the client frame just shows our local avatar).
+        if self.is_2p and not self.link.is_host():
+            self._coop_client_frame(dt)
+            return
+
+        coop_host = self.is_2p and self.link.is_host()
+        coop_linked = coop_host and self.link.remote_seen
+        if coop_linked:
+            # The peer combatant's bullets live in their own pool; retire them by
+            # lifetime only (they can be far from the host camera).
+            self.client_bullets.update(dt, self.buildings, self.fx, -1e5, 1e5, -1e5, 1e5)
+            coop_players = [self.player, self.remote_player]
+            coop_bullets = [self.bullets, self.client_bullets]
+        else:
+            coop_players = self.player
+            coop_bullets = self.bullets
         self.bullets.update(dt, self.buildings, self.fx,
                             self.cam_x - 64.0, self.cam_x + 64.0,
                             self.cam_y - 64.0, self.cam_y + 64.0)
-        gained, kills = self.enemies.update(dt, self.player, self.buildings, self.bullets, self.fx, self.play_sfx)
+        gained, kills = self.enemies.update(dt, coop_players, self.buildings, coop_bullets, self.fx, self.play_sfx)
+        if coop_linked:
+            self.remote_player.tick_timers(dt)
         if gained > 0:
             self.score += gained
             self.kills += kills
@@ -1009,6 +1196,9 @@ class SkylineGame:
         self.fx.update(dt)
 
         if self.is_2p:
+            # Stream our own player state to the peer. The host simulates the shared
+            # world; the client renders the host's snapshot (handled above) and only
+            # sends its own input/position here.
             self.link.sync(
                 self.player.x,
                 self.player.y,
@@ -1024,29 +1214,35 @@ class SkylineGame:
             if self.link.remote_seen:
                 if not self._link_announced:
                     self._link_announced = True
-                    if not self.link.is_host():
-                        self.player.sprite.texture = self.player_red_tex
-                        self.remote_sprite.texture = self.player_tex
+                    # Host keeps its own skin; the client's avatar is the red one here.
+                    self.remote_sprite.texture = self.player_red_tex
                     self._show_toast("2P LINKED!", COL_PIP_OK, 1.2)
+                # Drive the client's combat avatar from its latest packet. We copy
+                # position/facing/weapon (NOT hp -- the host owns that) and fire when
+                # the client's trigger is held.
+                self.remote_player.set_pose(
+                    self.link.remote_x, self.link.remote_y,
+                    self.link.remote_facing, self.link.remote_weapon,
+                )
+                if self.link.remote_firing:
+                    shake = self.remote_player.try_fire(self.client_bullets, self.fx, self.play_sfx)
+                    if shake > 0.0:
+                        self.shake_timer = 0.14
+                        self.shake_mag = max(self.shake_mag, shake)
                 set_pos(self.remote_sprite, self.link.remote_x, self.link.remote_y)
                 self.remote_sprite.scale.x = 1.0 if self.link.remote_facing >= 0 else -1.0
                 self.remote_sprite.opacity = 1.0
-                # Surface the peer's received HP/score (received data currently drives
-                # display only; shared combat/world sync is still a design gap).
                 self._update_remote_hud()
-                local_mode = MODE_ENDLESS if self.is_endless else MODE_ADVENTURE
-                sector_valid = self.is_endless or self.link.remote_sector < len(SECTORS)
-                if (self.link.remote_mode == local_mode and sector_valid
-                        and self.link.remote_sector > self.sector_idx):
-                    self._load_sector(self.link.remote_sector, reset_hp=False)
-                    return
+                # Broadcast the authoritative world snapshot to the client.
+                self.link.set_world(self._encode_world())
             else:
                 # Cable unplugged or peer stopped sending: drop the stale ghost instead
                 # of leaving the last remote position frozen on screen forever.
                 self.remote_sprite.opacity = 0.0
                 self._hide_remote_hud()
 
-        if self.player.hp <= 0:
+        coop_dead = coop_linked and (not self.remote_player.alive)
+        if self.player.hp <= 0 or coop_dead:
             self.player.stop_rumble()
             self._save_best()
             self.player.sync_visuals(visible=False)
@@ -1067,13 +1263,18 @@ class SkylineGame:
         for i, pk in enumerate(self.pickups):
             if pk["taken"]:
                 continue
+            taker = None
             if abs(self.player.x - pk["x"]) < 11.0 and abs(self.player.y - pk["y"]) < 12.0:
+                taker = self.player
+            elif coop_linked and abs(self.remote_player.x - pk["x"]) < 11.0 and abs(self.remote_player.y - pk["y"]) < 12.0:
+                taker = self.remote_player
+            if taker is not None:
                 pk["taken"] = True
                 self.pickup_nodes[i].opacity = 0.0
                 self.play_sfx("pickup", 3)
                 if pk["kind"] == "med":
-                    if self.player.hp < self.player.max_hp:
-                        self.player.hp += 1
+                    if taker.hp < taker.max_hp:
+                        taker.hp += 1
                         self._show_toast("SHIELD +1", COL_PIP_OK, 0.95)
                     else:
                         self.score += 150
@@ -1081,7 +1282,7 @@ class SkylineGame:
                     self.fx.spawn_sparks(pk["x"], pk["y"], 6, COL_PIP_OK, COL_SPARK_WHITE)
                 else:
                     self.score += 250
-                    self.player.overcharge_timer = 5.0
+                    taker.overcharge_timer = 5.0
                     self._show_toast("OVERCHARGE +250", COL_SPARK_GOLD, 1.0)
                     self.fx.spawn_sparks(pk["x"], pk["y"], 6, COL_SPARK_GOLD, COL_SPARK_CYAN)
 
@@ -1097,7 +1298,13 @@ class SkylineGame:
 
         bx, by = self.beacon_pos
         boss_locked = self._current_sec()["has_boss"] and self.enemies.boss_alive()
-        if not boss_locked and abs(self.player.x - bx) < 14.0 and abs(self.player.y - (by - 10.0)) < 20.0:
+        reach_ok = (not boss_locked and abs(self.player.x - bx) < 14.0
+                    and abs(self.player.y - (by - 10.0)) < 20.0)
+        if (not reach_ok and coop_linked
+                and abs(self.remote_player.x - bx) < 14.0
+                and abs(self.remote_player.y - (by - 10.0)) < 20.0):
+            reach_ok = True
+        if reach_ok:
             self.score += 500
             self._update_hud()
             self.fx.spawn_sparks(bx, by - 12.0, 10, COL_SPARK_CYAN, COL_SPARK_GOLD)
