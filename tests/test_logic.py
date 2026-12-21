@@ -601,10 +601,13 @@ def test_link_establishes_connection_like_wall_racer():
         sdk._feed = _pkt()
         lm.sync(0, 0, 1, 0, 5, False, 0, 0)
         assert lm.remote_seen is True
-        # Unplug: the disconnect callback must restart discovery exactly once.
+        # Unplug: restart only after the SDK has returned from its callback.
+        sdk._conn = False
         sdk.dcb()
+        assert sdk.starts == 1
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
         assert lm.is_connected() is False
-        assert sdk.starts == 2, "disconnect callback must restart discovery after unplug"
+        assert sdk.starts == 2, "sync must restart discovery after unplug"
     finally:
         link_module.engine_link = old_link
 
@@ -628,6 +631,113 @@ def test_link_establishes_connection_like_wall_racer():
     assert lm2.remote_seen is True
     # Exactly one connected() poll per sync -- no aggressive 48x burst.
     assert lm2.mock.polls == 4, "exactly one connected() poll per sync (no aggressive 48x burst)"
+
+
+def test_sdk_callback_order_and_first_packet_survives():
+    # Match the RP SDK: it invokes the disconnected callback, THEN stops USB
+    # discovery. A restart inside the callback is lost to that subsequent stop.
+    class CallbackSdk(_MockLink):
+        def __init__(self):
+            super().__init__(connected=False)
+            self.starts = 0
+            self.started = False
+            self.connect_cb = None
+            self.disconnect_cb = None
+
+        def set_connected_cb(self, cb):
+            self.connect_cb = cb
+
+        def set_disconnected_cb(self, cb):
+            self.disconnect_cb = cb
+
+        def start(self):
+            self.starts += 1
+            self.started = True
+
+        def stop(self):
+            self.started = False
+
+        def connect(self):
+            self._conn = True
+            self.connect_cb()
+
+        def disconnect(self):
+            self._conn = False
+            self.disconnect_cb()
+            self.started = False  # SDK's on_just_disconnected, after callback
+
+    old_link = link_module.engine_link
+    sdk = CallbackSdk()
+    link_module.engine_link = sdk
+    try:
+        lm = LinkManager()
+        lm.start()
+        sdk.connect()  # callback arrives during engine.tick()
+        sdk.rx = _pkt()  # peer sends before our next rendered frame
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert lm.remote_seen, "rising edge must not clear the peer packet twice"
+        sdk.disconnect()
+        assert not sdk.started and sdk.starts == 1
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert sdk.started and sdk.starts == 2
+        assert not lm.usb_connected and not lm.remote_seen
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert sdk.starts == 2, "discovery must restart only once"
+        sdk.connect()
+        sdk.rx = _pkt()
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert lm.usb_connected and lm.remote_seen
+        late_disconnect = sdk.disconnect_cb
+        lm.stop()
+        late_disconnect()
+        lm.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert not sdk.started and sdk.starts == 2
+    finally:
+        link_module.engine_link = old_link
+
+
+def test_link_wait_shows_usb_and_peer_states_without_extra_polling():
+    class CountingLink(_MockLink):
+        def __init__(self):
+            super().__init__(connected=False)
+            self.polls = 0
+
+        def connected(self):
+            self.polls += 1
+            return self._conn
+
+    g = new_game()
+    g.pick_players = 1
+    g.link.mock = CountingLink()
+    g._start_new_game()
+    assert g.state == STATE_LINK_WAIT
+    assert g.ov_line1.text == "USB NOT LINKED"
+    before = g.link.mock.polls
+    g.step(1.0 / 60.0)
+    assert g.link.mock.polls == before + 1
+    assert g.ov_sub.text.startswith("SEARCHING")
+    assert g.ov_line1.text == "USB NOT LINKED"
+    g.link.mock._conn = True
+    before = g.link.mock.polls
+    g.step(1.0 / 60.0)
+    assert g.link.mock.polls == before + 1
+    assert g.state == STATE_LINK_WAIT
+    assert g.ov_sub.text == "USB CONNECTED"
+    assert g.ov_line1.text.startswith("WAITING FOR P2")
+    g.link.mock.rx = _pkt()
+    g.step(1.0 / 60.0)
+    assert g.state == STATE_PLAYING
+    assert g.toast_text.text == "2P LINKED!"
+
+    solo = new_game()
+    solo.pick_players = 1
+    solo.link.mock = CountingLink()
+    solo._start_new_game()
+    engine_stubs.press("B")
+    solo.step(1.0 / 60.0)
+    engine_stubs.reset_buttons()
+    assert solo.state == STATE_PLAYING and not solo.is_2p
+    assert not solo.link.enabled
 
 
 def test_link_handles_partial_sdk_send_returns_without_packet_corruption():

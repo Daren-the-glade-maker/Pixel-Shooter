@@ -61,6 +61,7 @@ class LinkManager:
         self._tx = bytearray()
         self._tx_offset = 0
         self._was_connected = False
+        self._restart_pending = False
         # Event flags driven by the SDK's connected/disconnected callbacks. These
         # are authoritative when the SDK exposes callbacks (newer firmware); when
         # it does not, the per-frame connected() poll mirrors them (see
@@ -102,6 +103,7 @@ class LinkManager:
         self._tx = bytearray()
         self._tx_offset = 0
         self._was_connected = False
+        self._restart_pending = False
         self._connected_evt = False
         self.remote_seen = False
         link = self._link_obj()
@@ -138,6 +140,7 @@ class LinkManager:
         self._tx = bytearray()
         self._tx_offset = 0
         self._was_connected = False
+        self._restart_pending = False
         self._connected_evt = False
         self.remote_seen = False
         link = self._link_obj()
@@ -179,24 +182,21 @@ class LinkManager:
         self.remote_seen = False
 
     def _on_disconnected(self):
-        # Fired when the cable is unplugged. Reset framing and, on real hardware,
-        # restart discovery once (the SDK contract: start() must be called again
-        # after a sensed disconnect). Guarded by self.enabled so a late callback
-        # after stop() cannot re-begin discovery.
+        # The SDK stops discovery *after* invoking this callback. Defer the
+        # restart until sync(), after the SDK task has returned, or that stop
+        # would immediately cancel our start().
         self._connected_evt = False
         self.remote_seen = False
         self._rx = bytearray()
         self._tx = bytearray()
         self._tx_offset = 0
-        if not self.enabled:
-            return
-        link = self._link_obj()
-        if link is not None and self.mock is None:
-            try:
-                link.start()
-                self._record_success()
-            except Exception as exc:
-                self._record_error("restart after disconnect", exc)
+        if self.enabled:
+            self._restart_pending = True
+
+    @property
+    def usb_connected(self):
+        """Connection state from the most recent sync, without another poll."""
+        return self.enabled and self._was_connected
 
     def _link_obj(self):
         return self.mock if self.mock is not None else engine_link
@@ -442,15 +442,22 @@ class LinkManager:
         # SDK's connect/disconnect callbacks, plus this poll, drive the edge.
         connected = self.is_connected()
         if connected and not self._was_connected:
-            # Rising edge: USB just enumerated. Clear buffers / framing like
-            # Wall Racer C's connected() callback and reset the handshake.
-            self._on_connected()
+            # Callback-capable SDKs already cleared buffers at enumeration;
+            # clearing a second time here could discard the peer's first packet.
+            if not self._has_callbacks:
+                self._on_connected()
         elif not connected and self._was_connected:
-            # Falling edge: cable unplugged. Reset framing; the disconnected
-            # callback (or this poll, on SDKs without callbacks) restarts
-            # discovery exactly once.
-            self._on_disconnected()
+            if not self._has_callbacks:
+                self._on_disconnected()
         self._was_connected = connected
+        if self._restart_pending:
+            self._restart_pending = False
+            if self.mock is None:
+                try:
+                    link.start()
+                    self._record_success("restart after disconnect")
+                except Exception as exc:
+                    self._record_error("restart after disconnect", exc)
         if not connected:
             return
 

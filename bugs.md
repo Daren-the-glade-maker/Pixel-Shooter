@@ -139,3 +139,10 @@ These findings refer to GitHub `main` at commit `45322232d819aa1d217f2ac73d71e41
 - **Paths:** `Skyline-Strike/game.py:114–118, 526–544, 690–714`
 - **Problem:** Coins and upgrade levels are initialized only when the game object is created. `_start_new_game()` resets score, kills and chunk but not either upgrade state or coins, so retrying after game over starts the next run with the previous run's resources.
 - **Improvement:** Define whether these are intentionally persistent between runs; if not, reset them on a new run and test the game-over retry flow. If persistence is intended, document and save it consistently.
+
+## 23. Link discovery feedback and disconnect restart
+
+- **Paths:** `Skyline-Strike/game.py`; `Skyline-Strike/link.py`; `tests/test_logic.py`.
+- **Report:** Two physical Thumby Colors did not show an indication of connecting. The cause of the initial hardware connection failure is not yet established.
+- **Changes:** The waiting screen distinguishes an unenumerated USB link from an enumerated link awaiting a Skyline packet. The SDK calls `engine_link_on_just_disconnected()` *after* the disconnect callback, and the RP implementation stops discovery there; restart is now deferred until the next sync. The connection callback also no longer clears the receive buffer a second time at the next sync. See [`engine_link_module.c`](https://github.com/TinyCircuits/TinyCircuits-Tiny-Game-Engine/blob/main/src/link/engine_link_module.c) and [`engine_link_rp3.c`](https://github.com/TinyCircuits/TinyCircuits-Tiny-Game-Engine/blob/main/src/link/engine_link_rp3.c).
+- **Validation limitation:** Callback-order and status tests use mocks, not USB hardware. Test two physical devices with the same game build and mode: record whether each screen remains at `USB NOT LINKED`, reaches `USB CONNECTED`, reports a mode/API error, or shows `2P LINKED!`. Also unplug and reconnect after USB enumeration.
