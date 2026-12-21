@@ -478,6 +478,20 @@ class SkylineGame:
         else:
             self.remote_hud.opacity = 0.0
 
+    def _refresh_link_wait_overlay(self):
+        # Use the state cached by sync(): the overlay must not poll USB again.
+        dots = "." * (1 + (self.frame_count // 20) % 3)
+        if self.link.usb_connected:
+            sub = "USB CONNECTED"
+            line1 = "WAITING FOR P2" + dots
+        else:
+            sub = "SEARCHING" + dots
+            line1 = "USB NOT LINKED"
+        self._show_overlay(
+            "2P LINK CABLE", sub, line1, "SAME MODE BOTH",
+            "B: PLAY 1P SOLO", COL_OV_TITLE,
+        )
+
     # ------------------------------------------------------------------
     # Co-op helpers
     # ------------------------------------------------------------------
@@ -779,12 +793,20 @@ class SkylineGame:
         l1 = ("> " if self.pick_cursor == 0 else "  ") + "MODE: <" + m_txt + ">"
         l2 = ("> " if self.pick_cursor == 1 else "  ") + "PLAY: <" + p_txt + ">"
         best_line = "BEST: {:05d}".format(self.best_score) if self.best_score > 0 else "5 GUNS - 6 SECTORS"
+        # Context-aware prompt so the link-cable co-op option is discoverable:
+        # the default is 1P SOLO, which gives no link feedback at all.
+        if self.pick_cursor == 1 and self.pick_players == 0:
+            prompt = "L/R: 2P LINK CO-OP"
+        elif self.pick_cursor == 1 and self.pick_players == 1:
+            prompt = "A: START CO-OP"
+        else:
+            prompt = "PRESS A TO START"
         self._show_overlay(
             "SKYLINE STRIKE",
             best_line,
             l1,
             l2,
-            "PRESS A TO START",
+            prompt,
             COL_OV_TITLE,
         )
 
@@ -838,18 +860,9 @@ class SkylineGame:
         self._load_sector(0, reset_hp=True)
         self._set_hud_visible(True)
         if self.is_2p:
-            # Wait for an application-level Skyline Strike packet, not just USB
-            # enumeration. A Wall Racer or other CDC device can make engine_link
-            # report connected without speaking this game's protocol.
+            # USB enumeration alone does not establish a Skyline peer.
             self.state = STATE_LINK_WAIT
-            self._show_overlay(
-                "2P LINK CABLE",
-                "SEARCHING FOR P2",
-                "SAME MODE BOTH",
-                "USB-C LINK CABLE",
-                "B: PLAY 1P SOLO",
-                COL_OV_TITLE,
-            )
+            self._refresh_link_wait_overlay()
         else:
             self._hide_overlay()
             self.state = STATE_PLAYING
@@ -1022,16 +1035,9 @@ class SkylineGame:
                 self._hide_overlay()
                 self.state = STATE_PLAYING
                 self._show_toast("2P LINKED!", COL_PIP_OK, 1.4)
-            elif self._link_mode_mismatch:
+            else:
                 self._link_mode_mismatch = False
-                self._show_overlay(
-                    "2P LINK CABLE",
-                    "SEARCHING FOR P2",
-                    "SAME MODE BOTH",
-                    "USB-C LINK CABLE",
-                    "B: PLAY 1P SOLO",
-                    COL_OV_TITLE,
-                )
+                self._refresh_link_wait_overlay()
 
             if self.state == STATE_LINK_WAIT and (engine_io.B.is_just_pressed or engine_io.MENU.is_just_pressed):
                 self.is_2p = False
