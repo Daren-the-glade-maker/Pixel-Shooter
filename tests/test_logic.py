@@ -696,6 +696,59 @@ def test_sdk_callback_order_and_first_packet_survives():
         link_module.engine_link = old_link
 
 
+def test_link_accepts_already_connected_sdk_without_callback():
+    # The SDK callback is edge-triggered. If it saw USB come up before the
+    # game registered, connected() can be true without a new callback.
+    class AlreadyConnectedSdk(_MockLink):
+        def __init__(self):
+            super().__init__(connected=True)
+            self.starts = 0
+            self.polls = 0
+            self.clear_count = 0
+
+        def set_connected_cb(self, cb):
+            self.cb = cb
+
+        def set_disconnected_cb(self, cb):
+            self.dcb = cb
+
+        def start(self):
+            self.starts += 1
+
+        def stop(self):
+            pass
+
+        def connected(self):
+            self.polls += 1
+            return self._conn
+
+        def clear_read(self):
+            self.clear_count += 1
+            super().clear_read()
+
+    original = link_module.engine_link
+    sdk = AlreadyConnectedSdk()
+    link_module.engine_link = sdk
+    try:
+        g = new_game()
+        g.pick_players = 1
+        g._start_new_game()
+        sdk.rx = _pkt()
+        g.step(1.0 / 60.0)
+        assert sdk.polls == 1
+        assert sdk.clear_count == 0, "do not discard a waiting peer packet"
+        assert g.link.usb_connected and g.link.remote_seen
+        assert g.state == STATE_PLAYING and g.toast_text.text == "2P LINKED!"
+        # Even a missed disconnect callback is recovered on the next sync.
+        sdk._conn = False
+        g.link.sync(0, 0, 1, 0, 5, False, 0, 0)
+        assert sdk.polls == 2
+        assert not g.link.usb_connected and not g.link.remote_seen
+        assert sdk.starts == 2
+    finally:
+        link_module.engine_link = original
+
+
 def test_link_wait_shows_usb_and_peer_states_without_extra_polling():
     class CountingLink(_MockLink):
         def __init__(self):
@@ -738,6 +791,81 @@ def test_link_wait_shows_usb_and_peer_states_without_extra_polling():
     engine_stubs.reset_buttons()
     assert solo.state == STATE_PLAYING and not solo.is_2p
     assert not solo.link.enabled
+
+
+def test_link_wait_uses_wall_racer_tick_pacing_and_restores_fps():
+    class CountingLink(_MockLink):
+        def __init__(self):
+            super().__init__(connected=False)
+            self.polls = 0
+
+        def connected(self):
+            self.polls += 1
+            return self._conn
+
+    old_limit, old_tick, old_dt = (engine_stubs.engine.fps_limit,
+                                     engine_stubs.engine.tick,
+                                     engine_stubs.engine.dt)
+    limits = []
+    ticks = [0]
+    def gated_tick():
+        ticks[0] += 1
+        return ticks[0] % 7 == 0
+    engine_stubs.engine.fps_limit = lambda fps: limits.append(fps)
+    engine_stubs.engine.tick = gated_tick
+    engine_stubs.engine.dt = lambda: 1.0 / 60.0
+    try:
+        g = new_game()
+        g.headless_fast = False
+        g.pick_players = 1
+        g.link.mock = CountingLink()
+        renders = []
+        old_render = g._update_world_render
+        def count_render():
+            renders.append(g.link.enabled)
+            old_render()
+        g._update_world_render = count_render
+        g._start_new_game()
+        assert limits == [10]
+        assert renders == [False], "prepare the backdrop before link discovery starts"
+        polls = g.link.mock.polls
+        g.tick_once()
+        assert ticks[0] == 7, "engine.tick must keep running between rendered frames"
+        assert g.link.mock.polls == polls + 1, "one USB status poll per rendered frame"
+        assert renders == [False], "search must not rebuild the world each frame"
+
+        g.link.mock._conn = True
+        g.tick_once()
+        assert g.state == STATE_LINK_WAIT
+        g.link.mock.rx = _pkt()
+        g.tick_once()
+        assert g.state == STATE_PLAYING and limits == [10, 60]
+
+        # Cancelling discovery must restore gameplay FPS as well.
+        g2 = new_game()
+        g2.headless_fast = False
+        g2.pick_players = 1
+        g2.link.mock = CountingLink()
+        g2._start_new_game()
+        engine_stubs.press("B")
+        g2.step(1.0 / 60.0)
+        engine_stubs.reset_buttons()
+        assert g2.state == STATE_PLAYING and not g2.is_2p
+        assert limits == [10, 60, 10, 60]
+
+        # Headless mode keeps its disabled FPS limit for the test harness.
+        g3 = new_game()
+        g3.pick_players = 1
+        g3.link.mock = CountingLink()
+        g3._start_new_game()
+        engine_stubs.press("B")
+        g3.step(1.0 / 60.0)
+        assert limits == [10, 60, 10, 60]
+    finally:
+        engine_stubs.reset_buttons()
+        engine_stubs.engine.fps_limit = old_limit
+        engine_stubs.engine.tick = old_tick
+        engine_stubs.engine.dt = old_dt
 
 
 def test_link_handles_partial_sdk_send_returns_without_packet_corruption():

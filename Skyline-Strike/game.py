@@ -480,7 +480,7 @@ class SkylineGame:
 
     def _refresh_link_wait_overlay(self):
         # Use the state cached by sync(): the overlay must not poll USB again.
-        dots = "." * (1 + (self.frame_count // 20) % 3)
+        dots = "." * (1 + (self.frame_count // 3) % 3)
         if self.link.usb_connected:
             sub = "USB CONNECTED"
             line1 = "WAITING FOR P2" + dots
@@ -842,9 +842,7 @@ class SkylineGame:
                 self.endless_upgrades[k]["size"] = 0
         self._link_announced = False
         self._link_mode_mismatch = False
-        if self.is_2p:
-            self.link.start()
-        else:
+        if not self.is_2p:
             self.link.stop()
         self.remote_sprite.opacity = 0.0
         self.score = 0
@@ -860,9 +858,13 @@ class SkylineGame:
         self._load_sector(0, reset_hp=True)
         self._set_hud_visible(True)
         if self.is_2p:
-            # USB enumeration alone does not establish a Skyline peer.
+            # _load_sector prepared the static backdrop before discovery. From
+            # here, run engine.tick() often, as WallRacerC does while waiting.
             self.state = STATE_LINK_WAIT
+            self.link.start()
             self._refresh_link_wait_overlay()
+            if not self.headless_fast:
+                engine.fps_limit(10)
         else:
             self._hide_overlay()
             self.state = STATE_PLAYING
@@ -989,7 +991,8 @@ class SkylineGame:
             return
 
         if self.state == STATE_LINK_WAIT:
-            self._update_world_render()
+            # The backdrop is static while waiting. Avoid rebuilding the world
+            # every frame, leaving more time for the engine's USB task.
             self.link.sync(
                 self.player.x,
                 self.player.y,
@@ -1034,6 +1037,8 @@ class SkylineGame:
                     self._load_sector(0, reset_hp=True)
                 self._hide_overlay()
                 self.state = STATE_PLAYING
+                if not self.headless_fast:
+                    engine.fps_limit(60)
                 self._show_toast("2P LINKED!", COL_PIP_OK, 1.4)
             else:
                 self._link_mode_mismatch = False
@@ -1044,6 +1049,8 @@ class SkylineGame:
                 self.link.stop()
                 self._hide_overlay()
                 self.state = STATE_PLAYING
+                if not self.headless_fast:
+                    engine.fps_limit(60)
                 self._show_toast("1P SOLO", COL_SPARK_CYAN, 1.2)
             return
 

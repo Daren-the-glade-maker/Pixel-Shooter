@@ -56,7 +56,7 @@ All combat is strictly **blood-free**: every foe is a rogue security robot that 
 | `LB` / `RB` | Cycle through all 5 guns (usable mid-action or on the Pause screen) |
 | `MENU` | Pause / inspect weapon stats & swap guns (`B` while paused restarts) |
 
-For 2P Link, install the same Skyline Strike build on both devices, select **the same mode** (Adventure or Endless) and **2P Link** on both before starting, then connect the USB-C link cable. The session begins after both games exchange a Skyline Strike handshake. A different link-cable game can establish USB connection, but it does not speak Skyline Strike's game protocol. Link I/O follows the Tiny Game Engine API's `bytearray` + count/offset `send()`, return-count `read_into()`, and polled `connected()`/`available()` contract; partial sends are resumed, and Endless coordinates use 32-bit wire fields. While searching, Skyline Strike aggressively polls the SDK's randomized USB host/device discovery rather than waiting on one poll per rendered frame.
+For 2P Link, install the same Skyline Strike build on both devices, select **the same mode** (Adventure or Endless) and **2P Link** on both before starting, then connect the USB-C link cable. The session begins after both games exchange a Skyline Strike handshake. A different link-cable game can establish USB connection, but it does not speak Skyline Strike's game protocol. Link I/O follows the Tiny Game Engine API's `bytearray` + count/offset `send()`, return-count `read_into()`, and polled `connected()`/`available()` contract; partial sends are resumed, and Endless coordinates use 32-bit wire fields. Like WallRacerC, the waiting screen renders at 10 FPS while `engine.tick()` continuously pumps USB discovery, with one connection check per rendered frame; normal play returns to 60 FPS. The wait screen distinguishes `USB NOT LINKED` from `USB CONNECTED` / `WAITING FOR P2`; a valid peer packet is still required before play begins.
 
 ---
 
@@ -72,6 +72,7 @@ Skyline-Strike/
   weapons.py          # Definitions for all 5 equippable guns
   levels.py           # 10 handcrafted city, forest, magma and ice sectors (+ endless generator)
   link.py             # 2P Link-cable networking (Tiny Game Engine engine_link)
+  coop.py             # Shared-world snapshot protocol required by link.py
   assets/             # 67 generated BMP/SFX assets, including theme-specific parallax backgrounds (349.8 KB)
 tools/
   generate_assets.py  # Deterministic zero-dependency pixel-art BMP & WAV generator
