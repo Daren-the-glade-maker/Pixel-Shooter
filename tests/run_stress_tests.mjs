@@ -270,15 +270,24 @@ g = SkylineGame(headless_fast=True)
     const picks = await evalJson(emu, `{"mode": g.pick_mode, "players": g.pick_players}`);
     assert.equal(picks.mode, 1, "Expected Endless mode selected");
     assert.equal(picks.players, 1, "Expected 2P Link selected");
+    // Exercise the real device FPS path, not the uncapped headless shortcut.
+    await emu.runPython("g.headless_fast = False");
     await stepFrames(emu, 1, BUTTONS.A);
     await stepFrames(emu, 2, 0);
     const started = await evalJson(emu, `{"state": g.state, "is_endless": g.is_endless, "is_2p": g.is_2p, "gaps": [g.buildings[i+1][0] - (g.buildings[i][0] + g.buildings[i][1]) for i in range(len(g.buildings)-1)], "ys": [b[2] for b in g.buildings]}`);
     assert.equal(started.state, 7, "Expected STATE_LINK_WAIT (7) when 2P selected without cable");
     assert.equal(started.is_endless, true, "Expected is_endless=True");
     assert.equal(started.is_2p, true, "Expected is_2p=True");
+    const waitFps = await evalJson(emu, `__import__("engine").fps_limit()`);
+    assert.ok(Math.abs(waitFps - 10) < 0.1, `Search must use WallRacerC's 10 FPS, got ${waitFps}`);
     assert.ok(started.gaps.every((gap) => gap >= 16 && gap <= 36), `Endless gaps must be jumpable (16..36px), got ${JSON.stringify(started.gaps)}`);
     assert.ok(started.ys.every((y) => y >= 20 && y <= 40), `Endless roof_y must be 20..40, got ${JSON.stringify(started.ys)}`);
-    console.log("  PASS: Title 2 Pickers (Endless + 2P Link) selected & started!");
+    await stepFrames(emu, 1, BUTTONS.B);
+    const solo = await evalJson(emu, `{"state": g.state, "is_2p": g.is_2p, "fps": __import__("engine").fps_limit()}`);
+    assert.equal(solo.state, 1, "B must leave the wait screen for solo play");
+    assert.equal(solo.is_2p, false);
+    assert.ok(Math.abs(solo.fps - 60) < 0.1, `Solo must restore 60 FPS, got ${solo.fps}`);
+    console.log("  PASS: Title pickers, 10 FPS link wait, and 60 FPS solo fallback!");
   }
 
   // 11. Endless Mode: coins, Upgrade Store, Reset Upgrades, Adventure unaffected

@@ -73,7 +73,14 @@ async function runTests() {
         // Verify main.py boots cleanly in exact Thumby Color IDE path (/Games/SkylineStrike/main.py)
         const emuBoot = new ThumbyColorHeadlessEmulator({ cacheDir: CACHE_DIR });
         await emuBoot.init();
-        emuBoot.mountDirectory(GAME_DIR, "/Games/SkylineStrike");
+        // Mount the same file list as the browser launcher; mounting the whole
+        // source directory would conceal missing modules in the manifest.
+        const paths = JSON.parse(fs.readFileSync(path.join(ROOT, "games-manifest.json"), "utf8"))["Skyline-Strike"];
+        for (const rel of paths) {
+            const dest = `/Games/SkylineStrike/${rel.slice("Skyline-Strike/".length)}`;
+            emuBoot.mp.FS.mkdirTree(path.posix.dirname(dest));
+            emuBoot.mp.FS.writeFile(dest, fs.readFileSync(path.join(ROOT, rel)));
+        }
         await emuBoot.runPython(`
 import sys, os, engine_save
 engine_save._init_saves_dir("/Saves/Games/SkylineStrike")

@@ -37,12 +37,18 @@ class WebEmulatorTests(unittest.TestCase):
                 self.assertEqual(len(paths), len(set(paths)))
                 if game == "Skyline-Arena":
                     self.assertEqual(paths, [])
-                    self.assertTrue((ROOT / game / ".gitkeep").is_file())
+                    self.assertFalse((ROOT / game / "main.py").exists())
                     continue
                 self.assertGreater(len(paths), 1)
                 for rel in paths:
                     self.assertTrue((ROOT / rel).is_file(), rel)
                     self.assertTrue(rel.startswith(f"{game}/"), rel)
+
+    def test_manifest_includes_all_strike_files(self):
+        game = ROOT / "Skyline-Strike"
+        disk = {p.relative_to(ROOT).as_posix() for p in game.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and not p.name.endswith(".pyc")}
+        self.assertEqual(set(self.manifest["Skyline-Strike"]), disk)
 
     def test_web_assets_resolve_relative_to_page_deployment_path(self):
         from urllib.parse import urljoin

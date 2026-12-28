@@ -7,9 +7,8 @@ arcade game library):
   * Call engine_link.start() ONCE.
   * Let the SDK's USB host/device role flip discover the peer. engine.tick()
     (and every engine_link SDK call -- connected()/send()/available()) pumps
-    that discovery task, so a SINGLE connected() check per rendered frame is
-    enough to see the peer enumerate. Aggressive busy-polling of connected()
-    does NOT speed this up and was removed.
+    that discovery task. Use a single connected() check per rendered frame;
+    actual USB discovery timing depends on hardware and firmware.
   * On the connected callback, clear the CDC send/receive buffers -- exactly like
     Wall Racer C's connected() callback -- so stray bytes that arrived before
     USB enumeration can never corrupt the first Skyline Strike packet.
@@ -62,10 +61,8 @@ class LinkManager:
         self._tx_offset = 0
         self._was_connected = False
         self._restart_pending = False
-        # Event flags driven by the SDK's connected/disconnected callbacks. These
-        # are authoritative when the SDK exposes callbacks (newer firmware); when
-        # it does not, the per-frame connected() poll mirrors them (see
-        # is_connected()).
+        # Tracks whether the connection callback ran for this connection, so
+        # sync can avoid clearing buffers twice if the callback fired earlier.
         self._connected_evt = False
         self._has_callbacks = False
         self.last_error = ""
@@ -208,17 +205,13 @@ class LinkManager:
         if link is None:
             return False
         try:
-            # Calling connected() pumps engine_link_module_task(), which fires the
-            # connect/disconnect callbacks. With callbacks present those callbacks
-            # are authoritative; without them this poll is the only signal.
+            # Poll the SDK's current state even when callbacks are registered:
+            # its callback is edge-triggered and may precede registration.
             polled = bool(link.connected())
             self._record_success("connected()")
         except Exception as exc:
             self._record_error("connected()", exc)
             return False
-        if self._has_callbacks:
-            return self._connected_evt
-        self._connected_evt = polled
         return polled
 
     def is_host(self):
@@ -446,8 +439,12 @@ class LinkManager:
             # clearing a second time here could discard the peer's first packet.
             if not self._has_callbacks:
                 self._on_connected()
+            elif not self._connected_evt:
+                # USB was already up before callback registration. Do not
+                # discard bytes: the peer may already have sent its handshake.
+                self._connected_evt = True
         elif not connected and self._was_connected:
-            if not self._has_callbacks:
+            if not self._has_callbacks or self._connected_evt:
                 self._on_disconnected()
         self._was_connected = connected
         if self._restart_pending:

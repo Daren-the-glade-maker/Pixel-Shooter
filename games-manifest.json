@@ -68,6 +68,7 @@
     "Skyline-Strike/assets/sky_lava.bmp",
     "Skyline-Strike/assets/sky_neon.bmp",
     "Skyline-Strike/assets/sky_spire.bmp",
+    "Skyline-Strike/coop.py",
     "Skyline-Strike/entities.py",
     "Skyline-Strike/game.py",
     "Skyline-Strike/icon.bmp",
